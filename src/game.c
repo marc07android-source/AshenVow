@@ -1,0 +1,354 @@
+#include <math.h>
+#include <string.h>
+#include "game.h"
+#include "level.h"
+#include "paint.h"
+#include "world.h"
+#include "foes.h"
+#include "relics.h"
+
+Game G;
+Solid level[MAX_SOLID];
+Solid spikes[MAX_SPIKE];
+int level_count, spike_count;
+
+#define SAVE_MAGIC 0x41563033u   /* "AV03" */
+
+const char *button_name(int i) {
+    static const char *n[] = { "UP","DOWN","LEFT","RIGHT","CROSS","CIRCLE","SQUARE","TRIANGLE","L","R","START","SELECT" };
+    return (i >= 0 && i < 12) ? n[i] : "?";
+}
+
+void save_defaults(Save *s) {
+    memset(s, 0, sizeof *s);
+    s->magic = SAVE_MAGIC;
+    s->bind[AC_JUMP] = 4;   s->bind[AC_ATTACK] = 6; s->bind[AC_DASH] = 9;
+    s->bind[AC_FOCUS] = 5;  s->bind[AC_CAST] = 7;   s->bind[AC_SUPER] = 8;
+    s->abil = 0;
+}
+
+int save_valid(const Save *s) {
+    if (s->magic != SAVE_MAGIC) return 0;
+    uint32_t seen = 0;
+    for (int i = 0; i < AC_COUNT; i++) {
+        if (s->bind[i] < 4 || s->bind[i] > 9 || (seen & (1u << s->bind[i]))) return 0;
+        seen |= 1u << s->bind[i];
+    }
+    if (s->bench_room < 0 || s->bench_room >= ROOM_COUNT || (s->abil & ~AB_ALL)) return 0;
+    if (s->temper < 0 || s->temper > 4 || s->wicks < 0 || s->wicks > 8 || s->shards < 0 || s->shards > 24 ||
+        s->vessels < 0 || s->vessels > 6) return 0;
+    return 1;
+}
+
+int act_held(int a) { return (G.held >> G.save.bind[a]) & 1; }
+int act_take(int a) { int r = G.buf[a] > 0; G.buf[a] = 0; return r; }
+
+int rnd(int n) {                                  /* xorshift: tiny and fast */
+    G.rng ^= G.rng << 13; G.rng ^= G.rng >> 17; G.rng ^= G.rng << 5;
+    return (int)(G.rng % (uint32_t)n);
+}
+
+Hazard *hz_spawn(int type, float x, float y, float vx, float vy, float w, float h, int warn, int life) {
+    for (int i = 0; i < MAX_HAZ; i++) {
+        Hazard *z = &G.hz[i];
+        if (z->type != HZ_NONE) continue;
+        z->type = type; z->t = 0; z->warn = warn; z->life = life; z->id = 0; z->style = ST_EMBER;
+        z->x = x; z->y = y; z->vx = vx; z->vy = vy; z->w = w; z->h = h;
+        return z;
+    }
+    return 0;
+}
+
+void fx_burst(float x, float y, int n, uint32_t col, float speed) {
+    for (int i = 0; i < n; i++) {
+        Part *p = &G.part[G.part_next];            /* ring buffer: fixed cost */
+        G.part_next = (G.part_next + 1) % MAX_PART;
+        p->x = x; p->y = y; p->col = col;
+        p->vx = (rnd(201) - 100) * 0.01f * speed;
+        p->vy = (rnd(201) - 120) * 0.01f * speed;
+        p->life = 12 + rnd(18);
+    }
+}
+
+static void hazards_update(void) {
+    Player *p = &G.p;
+    Boss *b = &G.b;
+    for (int i = 0; i < MAX_HAZ; i++) {
+        Hazard *z = &G.hz[i];
+        if (z->type == HZ_NONE) continue;
+        if (++z->t > z->life) { z->type = HZ_NONE; continue; }
+        int live = z->t >= z->warn;
+        switch (z->type) {
+        case HZ_ROCK:
+            if (live) { z->vy += 0.2f; z->y += z->vy;
+                if (z->y > FLOOR_Y - 8) { fx_burst(z->x, FLOOR_Y, 6, 0xff607080u, 2.0f); z->type = HZ_NONE; } }
+            break;
+        case HZ_NEEDLE:                              /* flies out, then returns */
+            if (z->t == 1) z->id = z->vx > 0 ? 1 : -1;
+            z->vx -= z->id * 0.22f; z->x += z->vx;
+            break;
+        case HZ_BOOMER:                              /* spins out, then comes back */
+            if (z->t == 1) z->id = z->vx > 0 ? 1 : -1;
+            z->vx -= z->id * 0.22f; z->x += z->vx;
+            break;
+        case HZ_LOB:                                 /* falls in an arc and bursts */
+            z->vy += 0.18f; z->x += z->vx; z->y += z->vy;
+            if (z->y > G.room_h - 44 || z->x < WALL_L || z->x > G.room_w - WALL_L) {
+                fx_burst(z->x, z->y, 6, 0xff40a0e0u, 2.0f); z->type = HZ_NONE; continue;
+            }
+            break;
+        case HZ_DRIFT:                               /* slow clouds and bubbles */
+            z->vx *= 0.992f; z->vy = z->vy * 0.97f + 0.012f;
+            z->x += z->vx; z->y += z->vy + wave(z->t + i * 9) * 0.35f;
+            if (z->x < WALL_L || z->x > G.room_w - WALL_L || z->y > G.room_h - 40) { z->type = HZ_NONE; continue; }
+            break;
+        case HZ_BOLT:
+        case HZ_ORB:
+        case HZ_SHOCK:
+        case HZ_SPIRIT:
+        case HZ_DIVEWAVE:
+            z->x += z->vx; z->y += z->vy;
+            if (z->x < -4 || z->x > G.room_w + 4 || z->y < -20 || z->y > G.room_h - 32) { z->type = HZ_NONE; continue; }
+            break;
+        }
+        if (z->type == HZ_NONE || !live) continue;
+        float x0 = z->x - z->w/2, x1 = z->x + z->w/2, y0 = z->y - z->h/2, y1 = z->y + z->h/2;
+        if (z->type == HZ_SPIRIT || z->type == HZ_DIVEWAVE) {
+            int dmg = z->h < 10 ? 7 : stat_spell(z->type == HZ_SPIRIT ? 22 : 14);   /* thin = wisp */
+            if (b->state != BS_DEAD && overlap(x0,y0,x1,y1, b->x-b->w/2, b->y-b->h, b->x+b->w/2, b->y))
+                boss_damage(dmg, 3, z->id, 0);
+            foes_hit(x0,y0,x1,y1, dmg, 3, z->id);
+            if (z->type == HZ_SPIRIT)                /* spirit erases orbs */
+                for (int j = 0; j < MAX_HAZ; j++)
+                    if ((G.hz[j].type == HZ_ORB || G.hz[j].type == HZ_BOLT || G.hz[j].type == HZ_DRIFT) && overlap(x0,y0,x1,y1, G.hz[j].x-6, G.hz[j].y-6, G.hz[j].x+6, G.hz[j].y+6))
+                        G.hz[j].type = HZ_NONE;
+        } else {
+            /* hurt boxes are a little smaller than the art */
+            if (overlap(p->x-PW/2+1, p->y-PH+2, p->x+PW/2-1, p->y-1, x0+2, y0+2, x1-2, y1-2))
+                player_hurt(z->x);
+        }
+    }
+}
+
+static void build_level(int mode) {
+    level_count = 0; spike_count = 0;
+    G.room_w = ARENA_W; G.room_h = SCREEN_H;
+    level[level_count++] = (Solid){ -40, FLOOR_Y, ARENA_W + 40, SCREEN_H + 40, 0 };
+    level[level_count++] = (Solid){ -40, -200, WALL_L, FLOOR_Y, 1 };
+    level[level_count++] = (Solid){ WALL_R, -200, ARENA_W + 40, FLOOR_Y, 1 };
+    if (mode == BOSS_DUMMY) {                      /* training room extras */
+        level[level_count++] = (Solid){ 180, 178, 244, 188, 0 };
+        level[level_count++] = (Solid){ 284, 112, 310, 190, 1 };
+        level[level_count++] = (Solid){ 540, 150, 590, 160, 0 };
+        spikes[spike_count++] = (Solid){ 462, FLOOR_Y - 10, 528, FLOOR_Y, 0 };
+    }
+}
+
+void camera_target(float *x, float *y) {
+    *x = clampf(G.p.x - SCREEN_W/2 + G.p.face * 28, 0, (float)(G.room_w - SCREEN_W));
+    *y = clampf(G.p.y - 168, 0, (float)(G.room_h - SCREEN_H));
+}
+void camera_snap(void) { camera_target(&G.cam, &G.camy); }
+
+void game_start(int mode) {
+    G.adventure = 0; G.mode = mode; G.screen = SC_PLAY;
+    G.fight_f = 0; G.hits_taken = 0; G.hitstop = 0; G.shake = 0; G.endt = 0; G.newbest = 0;
+    G.fade = 16; G.name_t = 0; G.gate_t = 0; G.fighting = 0; G.biome_t = 0; G.msg_t = 0;
+    memset(G.hz, 0, sizeof G.hz); memset(G.part, 0, sizeof G.part); memset(G.foe, 0, sizeof G.foe);
+    memset(G.buf, 0, sizeof G.buf); memset(G.rel, 0, sizeof G.rel);
+    build_level(mode);
+    player_reset();
+    if (mode == BOSS_DUMMY) G.p.soul = SOUL_MAX;
+    boss_reset(mode);
+    camera_snap();
+}
+
+void game_init(void) {
+    memset(&G, 0, sizeof G);
+    G.rng = 0x9e3779b9u;
+    save_defaults(&G.save);
+    build_level(BOSS_WARDEN);
+}
+
+/* the Wisp Companion relic: a small bolt at whatever is near */
+static void wisp_update(void) {
+    if (!has(RL_WISP) || G.p.hp <= 0 || ++G.wisp_t < 80) return;
+    float best = 150.0f, tx = 0;
+    for (int i = 0; i < MAX_FOE; i++)
+        if (G.foe[i].type && !G.foe[i].dying && fabsf(G.foe[i].x - G.p.x) < best && fabsf(G.foe[i].y - G.p.y) < 60) {
+            best = fabsf(G.foe[i].x - G.p.x); tx = G.foe[i].x; }
+    if (G.fighting && G.b.state != BS_DEAD && fabsf(G.b.x - G.p.x) < best) { best = 0; tx = G.b.x; }
+    if (tx == 0) return;
+    float dir = tx < G.p.x ? -1.0f : 1.0f;
+    Hazard *h = hz_spawn(HZ_SPIRIT, G.p.x, G.p.y - 12, dir * 5.0f, 0, 12, 8, 0, 32);
+    if (h) h->id = ++G.uid;
+    G.wisp_t = 0;
+}
+
+static void boss_update_gated(void) {
+    if (G.adventure && G.mode != BOSS_NONE && !G.fighting && G.b.state == BS_INTRO) return;  /* waiting */
+    boss_update();
+}
+
+static void play_update(void) {
+    /* record presses first, so nothing is lost during hit-stop */
+    for (int a = 0; a < AC_COUNT; a++) {
+        uint32_t m = 1u << G.save.bind[a];
+        if (G.pressed & m) G.buf[a] = BUFFER_F + 1;
+        if ((G.prev & m) && !(G.held & m)) G.rel[a] = 1;
+    }
+    if (G.fade) G.fade--;
+    if (G.hitstop) { G.hitstop--; return; }
+
+    if (G.p.hp > 0) player_update();
+    else if (G.p.state != PS_DEAD) {
+        G.p.state = PS_DEAD; G.p.t = 0; G.p.slash = SL_NONE; G.p.charge = 0;
+        fx_burst(G.p.x, G.p.y - 10, 40, 0xff60b0ffu, 4.0f); G.shake = 20;
+    } else G.p.t++;
+    player_anim();
+    foes_update();                  /* also moves helpers summoned in boss duels */
+    if (G.adventure) world_update();
+    if (G.screen != SC_PLAY) return;
+    wisp_update();
+    boss_update_gated();
+    hazards_update();
+
+    for (int a = 0; a < AC_COUNT; a++) { if (G.buf[a]) G.buf[a]--; G.rel[a] = 0; }
+    for (int i = 0; i < MAX_PART; i++) {
+        Part *q = &G.part[i];
+        if (!q->life) continue;
+        q->life--; q->x += q->vx; q->y += q->vy; q->vy += 0.12f;
+    }
+    if (G.shake) G.shake--;
+
+    float wx, wy; camera_target(&wx, &wy);
+    G.cam += (wx - G.cam) * 0.12f; G.camy += (wy - G.camy) * 0.14f;
+
+    if (G.adventure) return;
+
+    if (G.mode == BOSS_DUMMY) {
+        if (G.p.soul < SOUL_COST && G.frame % 6 == 0) G.p.soul++;
+        if (G.p.hp <= 1) G.p.hp = HP_MAX - 2;
+        return;
+    }
+    if (G.b.state != BS_DEAD) G.fight_f++;
+    if (G.p.hp <= 0) { if (++G.endt > 80) { G.screen = SC_LOSE; G.menu = 0; G.endt = 0; } }
+    else if (G.b.state == BS_DEAD) {
+        if (++G.endt > 110) {
+            int *best = &G.save.best[G.mode];
+            if (!*best || G.fight_f < *best) { *best = G.fight_f; G.newbest = 1; G.save_dirty = 1; }
+            G.screen = SC_WIN; G.menu = 0; G.endt = 0;
+        }
+    }
+}
+
+static int menu_nav(int count) {
+    if (G.pressed & BT_UP)   G.menu = (G.menu + count - 1) % count;
+    if (G.pressed & BT_DOWN) G.menu = (G.menu + 1) % count;
+    return (G.pressed & (BT_CROSS | BT_START)) != 0;
+}
+
+/* In the controls screen, press any face button or shoulder to assign it to
+   the highlighted action. The two actions swap, so nothing is left unbound. */
+static void controls_update(void) {
+    if (G.pressed & BT_UP)   G.menu = (G.menu + AC_COUNT) % (AC_COUNT + 1);
+    if (G.pressed & BT_DOWN) G.menu = (G.menu + 1) % (AC_COUNT + 1);
+    if (G.menu < AC_COUNT) {
+        for (int bit = 4; bit <= 9; bit++) {
+            if (!(G.pressed & (1u << bit))) continue;
+            int old = G.save.bind[G.menu];
+            for (int a = 0; a < AC_COUNT; a++) if (G.save.bind[a] == bit) G.save.bind[a] = (uint8_t)old;
+            G.save.bind[G.menu] = (uint8_t)bit;
+            G.save_dirty = 1;
+            break;
+        }
+        if (G.pressed & BT_SELECT) {             /* default buttons; progress is kept */
+            Save d; save_defaults(&d);
+            memcpy(G.save.bind, d.bind, sizeof d.bind); G.save_dirty = 1; }
+    }
+    if ((G.pressed & BT_START) || (G.menu == AC_COUNT && (G.pressed & BT_CROSS))) {
+        G.screen = G.back_screen; G.menu = 0;
+    }
+}
+
+void game_update(uint32_t held) {
+    G.prev = G.held; G.held = held; G.pressed = held & ~G.prev;
+    G.frame++;
+    switch (G.screen) {
+    case SC_TITLE: {
+        int was = G.menu;
+        int ok = menu_nav(6);
+        if (G.menu != was) G.new_arm = 0;
+        if (ok) {
+            G.rng ^= (uint32_t)G.frame * 2654435761u; if (!G.rng) G.rng = 1;
+            if (G.menu == 0) world_start(!G.save.started);
+            else if (G.menu == 1) {
+                if (G.save.started && !G.new_arm) G.new_arm = 1;      /* ask twice before erasing */
+                else { G.new_arm = 0; world_start(1); }
+            }
+            else if (G.menu == 2) { G.screen = SC_HALL; G.menu = 0; }
+            else if (G.menu == 3) game_start(BOSS_DUMMY);
+            else if (G.menu == 4) { G.back_screen = SC_TITLE; G.screen = SC_CONTROLS; G.menu = 0; }
+            else G.quit = 1;
+        }
+    } break;
+    case SC_HALL: {                              /* fight any boss on its own */
+        if (G.pressed & BT_CIRCLE) { G.screen = SC_TITLE; G.menu = 2; break; }
+        if (menu_nav(BOSS_COUNT + 1)) {
+            if (G.menu < BOSS_COUNT) { G.rng ^= (uint32_t)G.frame * 2654435761u; if (!G.rng) G.rng = 1; game_start(G.menu); }
+            else { G.screen = SC_TITLE; G.menu = 2; }
+        }
+    } break;
+    case SC_PLAY:
+        if (G.pressed & BT_START) { G.screen = SC_PAUSE; G.menu = 0; break; }
+        if (G.pressed & BT_SELECT) {
+            if (G.adventure) { G.screen = SC_MAP; G.map_biome = ROOMS[G.room].biome; break; }
+            if (G.mode == BOSS_DUMMY) { game_start(BOSS_DUMMY); break; }
+        }
+        play_update();
+        break;
+    case SC_PAUSE: {
+        int ok = menu_nav(4);
+        if ((G.pressed & BT_START) || (ok && G.menu == 0)) {
+            G.screen = SC_PLAY; G.p.charge = 0; G.p.focus_hold = -1; memset(G.buf, 0, sizeof G.buf);
+        } else if (ok) {
+            if (G.menu == 1) { if (G.adventure) { G.screen = SC_MAP; G.map_biome = ROOMS[G.room].biome; } else game_start(G.mode); }
+            else if (G.menu == 2) { G.back_screen = SC_PAUSE; G.screen = SC_CONTROLS; G.menu = 0; }
+            else { if (G.adventure) G.save_dirty = 1; G.screen = SC_TITLE; G.menu = 0; }
+        }
+    } break;
+    case SC_MAP:
+        if (G.pressed & (BT_LEFT | BT_RIGHT | BT_L | BT_R)) {     /* flip through explored areas */
+            int step = (G.pressed & (BT_RIGHT | BT_R)) ? 1 : BIOME_COUNT - 1;
+            for (int k = 0; k < BIOME_COUNT; k++) {
+                G.map_biome = (G.map_biome + step) % BIOME_COUNT;
+                int seen = 0;
+                for (int i = 0; i < ROOM_COUNT; i++) if (ROOMS[i].biome == G.map_biome && room_visited(i)) seen = 1;
+                if (seen) break;
+            }
+        }
+        if (G.pressed & (BT_SELECT | BT_START | BT_CIRCLE)) {
+            G.screen = SC_PLAY; G.p.charge = 0; G.p.focus_hold = -1; memset(G.buf, 0, sizeof G.buf);
+        }
+        break;
+    case SC_ITEM:
+        if (G.endt < 45) { G.endt++; break; }
+        if (G.pressed & (BT_CROSS | BT_START)) {
+            G.screen = SC_PLAY; G.p.charge = 0; G.p.focus_hold = -1; memset(G.buf, 0, sizeof G.buf);
+        }
+        break;
+    case SC_ENDING:
+        if (G.endt < 90) { G.endt++; break; }
+        if (G.pressed & (BT_CROSS | BT_START)) { G.screen = SC_TITLE; G.menu = 0; }
+        break;
+    case SC_CONTROLS: controls_update(); break;
+    case SC_RELICS: relics_update(); break;
+    case SC_SHOP:
+    case SC_SMITH: shop_update(); break;
+    case SC_WIN:
+    case SC_LOSE:
+        if (G.endt < 40) { G.endt++; break; }   /* ignore mashed buttons */
+        if (menu_nav(2)) { if (G.menu == 0) game_start(G.mode); else { G.screen = SC_TITLE; G.menu = 0; } }
+        break;
+    }
+}

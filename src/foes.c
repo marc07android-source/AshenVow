@@ -117,6 +117,9 @@ int foes_hit(float x0, float y0, float x1, float y1, int dmg, int channel, int i
         fx_burst(f->x, f->y - 8, 6, 0xff30a0ffu, 2.5f);
         if (f->hp <= 0) {
             f->dying = 24; f->vy = -3.0f;
+            if (G.adventure && f->slot) {           /* stays dead until you rest */
+                G.save.slain[G.room] |= (uint8_t)(1u << (f->slot - 1)); G.save_dirty = 1;
+            }
             fx_burst(f->x, f->y - 8, 12, s->body, 3.0f);
             give_cinders(3 + s->hp / 5, f->x, f->y - 8);
             if (s->beh == FB_BURSTER) ring_shot(f, s->style, 6, 1.6f, HZ_DRIFT, 70);

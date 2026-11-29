@@ -3,11 +3,21 @@
 #include "level.h"
 #include "world.h"
 #include "relics.h"
+#include "scenery.h"
 
 int ox, oy;                                      /* world-to-screen offset */
 
+void tri3(float x0, float y0, uint32_t c0, float x1, float y1, uint32_t c1, float x2, float y2, uint32_t c2) {
+    gfx_tri3((int)x0 + ox, (int)y0 + oy, c0, (int)x1 + ox, (int)y1 + oy, c1, (int)x2 + ox, (int)y2 + oy, c2);
+}
 void tri(float x0, float y0, float x1, float y1, float x2, float y2, uint32_t c) {
-    gfx_tri((int)x0 + ox, (int)y0 + oy, (int)x1 + ox, (int)y1 + oy, (int)x2 + ox, (int)y2 + oy, c);
+    tri3(x0, y0, c, x1, y1, c, x2, y2, c);
+}
+void vgrad(float x, float y, float w, float h, uint32_t a, uint32_t b) {
+    tri3(x, y, a, x+w, y, a, x+w, y+h, b); tri3(x, y, a, x+w, y+h, b, x, y+h, b);
+}
+void hgrad(float x, float y, float w, float h, uint32_t a, uint32_t b) {
+    tri3(x, y, a, x+w, y, b, x+w, y+h, b); tri3(x, y, a, x+w, y+h, b, x, y+h, a);
 }
 void quad(float x0,float y0,float x1,float y1,float x2,float y2,float x3,float y3,uint32_t c) {
     tri(x0,y0,x1,y1,x2,y2,c); tri(x0,y0,x2,y2,x3,y3,c);
@@ -17,14 +27,32 @@ void rect(float x, float y, float w, float h, uint32_t c) { quad(x,y, x+w,y, x+w
 /* 12-step unit circle from a table: no trig calls for round shapes */
 const float CS[13] = { 1,.866f,.5f,0,-.5f,-.866f,-1,-.866f,-.5f,0,.5f,.866f,1 };
 const float SN[13] = { 0,.5f,.866f,1,.866f,.5f,0,-.5f,-.866f,-1,-.866f,-.5f,0 };
+float wave(int t) {
+    static const float q[17] = { 0,.098f,.195f,.290f,.383f,.471f,.556f,.634f,.707f,.773f,.831f,.882f,.924f,.957f,.981f,.995f,1 };
+    t &= 63;
+    int h = t & 31;
+    float v = h <= 16 ? q[h] : q[32 - h];
+    return t < 32 ? v : -v;
+}
+/* big circles get 32 sides so they stay round */
+#define SIDES(r) ((r) > 26 ? 32 : 12)
+#define PX(i, n) ((n) == 12 ? CS[i] : wave((i) * 2 + 16))
+#define PY(i, n) ((n) == 12 ? SN[i] : wave((i) * 2))
 void ellipse(float x, float y, float rx, float ry, uint32_t c) {
-    for (int i = 0; i < 12; i++) tri(x, y, x+CS[i]*rx, y+SN[i]*ry, x+CS[i+1]*rx, y+SN[i+1]*ry, c);
+    int n = SIDES(rx);
+    for (int i = 0; i < n; i++) tri(x, y, x+PX(i,n)*rx, y+PY(i,n)*ry, x+PX(i+1,n)*rx, y+PY(i+1,n)*ry, c);
 }
 void ring(float x, float y, float r, float th, uint32_t c) {
     float q = r - th;
     if (r <= 0 || q < 0) return;
-    for (int i = 0; i < 12; i++)
-        quad(x+CS[i]*r, y+SN[i]*r, x+CS[i+1]*r, y+SN[i+1]*r, x+CS[i+1]*q, y+SN[i+1]*q, x+CS[i]*q, y+SN[i]*q, c);
+    int n = SIDES(r);
+    for (int i = 0; i < n; i++)
+        quad(x+PX(i,n)*r, y+PY(i,n)*r, x+PX(i+1,n)*r, y+PY(i+1,n)*r, x+PX(i+1,n)*q, y+PY(i+1,n)*q, x+PX(i,n)*q, y+PY(i,n)*q, c);
+}
+void glow(float x, float y, float rx, float ry, uint32_t c) {
+    uint32_t e = c & 0x00ffffffu;
+    int n = rx > 60 ? 32 : 12;
+    for (int i = 0; i < n; i++) tri3(x, y, c, x+PX(i,n)*rx, y+PY(i,n)*ry, e, x+PX(i+1,n)*rx, y+PY(i+1,n)*ry, e);
 }
 /* a tapered stroke from one point to another */
 void limb(float x0, float y0, float x1, float y1, float w0, float w1, uint32_t c) {
@@ -32,13 +60,6 @@ void limb(float x0, float y0, float x1, float y1, float w0, float w1, uint32_t c
     if (d < 0.5f) return;
     float nx = -dy / d * 0.5f, ny = dx / d * 0.5f;
     quad(x0+nx*w0, y0+ny*w0, x1+nx*w1, y1+ny*w1, x1-nx*w1, y1-ny*w1, x0-nx*w0, y0-ny*w0, c);
-}
-float wave(int t) {
-    static const float q[17] = { 0,.098f,.195f,.290f,.383f,.471f,.556f,.634f,.707f,.773f,.831f,.882f,.924f,.957f,.981f,.995f,1 };
-    t &= 63;
-    int h = t & 31;
-    float v = h <= 16 ? q[h] : q[32 - h];
-    return t < 32 ? v : -v;
 }
 
 /* ---- 5x7 font: one byte per row, low 5 bits ---- */
@@ -94,111 +115,6 @@ static const char *BOSS_NAME[] = {
     "THE RUST WARDEN", "THE GREAT BELLOWS", "VESPER, THREAD DUELIST", "MOTHER BRINE", "THE BLOOM MATRON",
     "RIMEHEART", "THE GRAVEWRIGHT", "THE PALE CANTOR", "THE FIRST EMBER", "TRAINING ROOM" };
 
-/* one look per biome (and one for training) */
-typedef struct { uint32_t sky, back, edge, side, mote; int motif, rise; } Theme;
-static const Theme THEME[BIOME_COUNT + 1] = {
- { RGB(30,22,24), RGB(46,32,32), RGB(150,122,112), RGB(96,76,74),  RGBA(255,180,110,255), 0,  1 },
- { RGB(32,16,12), RGB(56,28,20), RGB(190,104,62),  RGB(120,66,44), RGBA(255,140,40,255),  1,  2 },
- { RGB(18,15,28), RGB(36,25,46), RGB(170,110,150), RGB(104,70,100),RGBA(240,200,220,255), 2,  0 },
- { RGB(7,24,30),  RGB(14,44,50), RGB(86,170,164),  RGB(52,104,104),RGBA(160,230,230,255), 3,  1 },
- { RGB(16,22,16), RGB(30,44,28), RGB(140,170,90),  RGB(90,108,62), RGBA(220,250,140,255), 4,  1 },
- { RGB(16,28,46), RGB(32,54,80), RGB(190,228,250), RGB(112,160,196),RGBA(235,248,255,255),5, -2 },
- { RGB(20,22,18), RGB(36,40,30), RGB(180,174,142), RGB(112,110,90),RGBA(180,220,140,255), 6, -1 },
- { RGB(24,20,40), RGB(40,34,64), RGB(190,176,236), RGB(120,108,166),RGBA(255,236,180,255),7,  1 },
- { RGB(26,8,12),  RGB(54,18,18), RGB(240,180,80),  RGB(150,100,50),RGBA(255,170,60,255),  8,  2 },
- { RGB(18,22,30), RGB(28,35,46), RGB(112,116,130), RGB(80,84,98),  RGBA(190,200,220,255), 0,  1 },
-};
-static int theme_index(void) {
-    if (G.screen == SC_TITLE || G.screen == SC_HALL) return 0;
-    if (G.adventure) return ROOMS[G.room].biome;
-    return G.b.kind == BOSS_DUMMY || G.mode == BOSS_DUMMY ? BIOME_COUNT : G.mode < BOSS_COUNT ? G.mode : 0;
-}
-
-static void motif(int kind, float x, float y, int i, uint32_t c) {
-    switch (kind) {
-    case 1:                                              /* chimneys and pipes */
-        rect(x + 6, y - 20, 26, 190, c); rect(x, y - 20, 38, 8, c); rect(x, y + 60, 96, 7, c);
-        ellipse(x + 62, y + 63, 11, 11, c); break;
-    case 2:                                              /* looms and hanging thread */
-        rect(x, y - 80, 2, 120 + (i % 3) * 40, c); rect(x + 30, y - 80, 1, 90 + (i % 2) * 70, c);
-        quad(x - 10, y + 40, x + 1, y + 24, x + 12, y + 40, x + 1, y + 70, c);
-        rect(x + 48, y + 20, 32, 46, c); rect(x + 44, y + 16, 40, 4, c); break;
-    case 3:                                              /* drowned pillars and ripples */
-        rect(x, y, 22, 170, c); rect(x - 6, y, 34, 6, c);
-        for (int k = 0; k < 3; k++) rect(x + 30 + wave(G.frame / 2 + k * 20 + i * 9) * 6, y + 90 + k * 22, 40, 2, c);
-        break;
-    case 4:                                              /* giant mushrooms */
-        rect(x + 22, y + 30, 10 + (i % 2) * 6, 150, c);
-        ellipse(x + 28, y + 30, 38 - (i % 3) * 6, 19, c); ellipse(x + 62, y + 118, 18, 9, c); rect(x + 59, y + 118, 6, 60, c);
-        break;
-    case 5:                                              /* crystal spires */
-        tri(x, y + 170, x + 22, y - 30 + (i % 3) * 30, x + 44, y + 170, c);
-        tri(x + 34, y + 170, x + 62, y + 40, x + 80, y + 170, c); break;
-    case 6:                                              /* bare trees and headstones */
-        limb(x + 20, y + 175, x + 24, y + 40, 14, 6, c); limb(x + 23, y + 80, x - 8, y + 36, 6, 1, c);
-        limb(x + 24, y + 56, x + 60, y + 6, 6, 1, c); limb(x + 44, y + 30, x + 40, y - 4, 3, 1, c);
-        rect(x + 56, y + 130, 18, 40, c); ellipse(x + 65, y + 130, 9, 9, c); break;
-    case 7:                                              /* organ pipes */
-        for (int k = 0; k < 5; k++) { rect(x + k * 11, y + 20 + ((k * 37 + i * 13) % 50), 7, 150, c); ellipse(x + k * 11 + 3.5f, y + 20 + ((k * 37 + i * 13) % 50), 3.5f, 3, c); }
-        break;
-    case 8:                                              /* throne columns and banners */
-        rect(x, y - 40, 18, 220, c); rect(x - 5, y - 40, 28, 7, c);
-        quad(x + 40, y - 10, x + 70, y - 10, x + 70, y + 80, x + 40, y + 80, c);
-        tri(x + 40, y + 80, x + 55, y + 62, x + 40, y + 62, c); tri(x + 40, y + 80, x + 55, y + 100, x + 70, y + 80, c);
-        break;
-    default:                                             /* ruined arches */
-        rect(x, y, 34, 160, c); ellipse(x + 17, y, 17, 24, c); break;
-    }
-}
-
-static void background(void) {
-    const Theme *t = &THEME[theme_index()];
-    ox = 0; oy = 0;
-    rect(0, 0, SCREEN_W, SCREEN_H, t->sky);
-    int par = G.screen == SC_TITLE ? G.frame / 4 : (int)(G.cam * 0.4f);
-    int pary = G.screen == SC_TITLE ? 0 : (int)(G.camy * 0.35f);
-    for (int i = 0; i < 7; i++) {                        /* parallax scenery */
-        float x = (float)(((i * 96 - par) % 672 + 672) % 672 - 96);
-        for (int row = 0; row < 2; row++) {
-            float y = 80.0f + row * 230 - pary;
-            if (y > SCREEN_H + 90 || y + 190 < 0) continue;
-            motif(t->motif, x, y, i, t->back);
-        }
-    }
-    for (int i = 0; i < 18; i++) {                       /* embers, snow or spores */
-        int speed = 1 + (i % 3);
-        int travel = (G.frame * speed * (t->rise ? (t->rise < 0 ? -t->rise : t->rise) : 1) / 4 + i * 67 + pary) % SCREEN_H;
-        float y = (float)(t->rise > 0 ? SCREEN_H - travel : travel);
-        float x = (float)(((i * 149 - par * 2) % SCREEN_W + SCREEN_W) % SCREEN_W) + wave(G.frame / 2 + i * 7) * 8;
-        rect(x, y, 2, 2, (t->mote & 0x00ffffffu) | ((uint32_t)(45 + (i % 3) * 40) << 24));
-    }
-}
-
-static void draw_level(void) {
-    const Theme *t = &THEME[theme_index()];
-    for (int i = 0; i < level_count; i++) {
-        const Solid *s = &level[i];
-        float x0 = s->x0, x1 = s->x1, y0 = s->y0 < -40 ? -40 : s->y0, y1 = s->y1;
-        if (x1 < G.cam - 4 || x0 > G.cam + SCREEN_W + 4 || y1 < G.camy - 4 || y0 > G.camy + SCREEN_H + 4) continue;
-        int gate = G.fighting && (x1 <= WALL_L || x0 >= G.room_w - WALL_L) && y0 == 168 && y1 == 232;
-        if (gate) {                                      /* seal gate drops into place */
-            float h = 64 * G.gate_t / 16.0f;
-            rect(x0, y0, x1 - x0, h, RGB(54,46,50));
-            for (float gx = x0 + 6; gx < x1; gx += 10) rect(gx, y0, 3, h, t->side);
-            continue;
-        }
-        rect(x0, y0, x1 - x0, y1 - y0, RGB(8,9,13));
-        if (y0 > 0) rect(x0, y0, x1 - x0, 2, t->edge);
-        if (s->grip) { rect(x0, y0, 2, y1 - y0, t->side); rect(x1 - 2, y0, 2, y1 - y0, t->side); }
-        else if (y0 > 0 && y1 - y0 < 100) rect(x0, y1 - 2, x1 - x0, 2, t->back);
-    }
-    for (int i = 0; i < spike_count; i++)
-        for (float x = spikes[i].x0; x < spikes[i].x1 - 5; x += 11) {
-            if (x < G.cam - 12 || x > G.cam + SCREEN_W + 12) continue;
-            tri(x, spikes[i].y1, x + 5.5f, spikes[i].y0, x + 11, spikes[i].y1, t->edge);
-        }
-}
-
 static void prompt(float x, float y, const char *s) {
     int n = 0; while (s[n]) n++;
     rect(x - n * 3 - 3, y - 3, n * 6 + 5, 13, RGBA(0,0,0,170));
@@ -215,6 +131,7 @@ static void draw_props(void) {
         int to = ROOMS[r->gate_to].biome, open = gate_open(r->gate_lock);
         const Theme *t = &THEME[to];
         rect(x - 22, y - 46, 44, 46, RGB(60,60,72)); ellipse(x, y - 46, 22, 18, RGB(60,60,72));
+        if (open) glow(x, y - 24, 52, 46, fade_to(t->edge, 80));
         rect(x - 16, y - 42, 32, 42, open ? t->back : RGB(20,20,26)); ellipse(x, y - 42, 16, 13, open ? t->back : RGB(20,20,26));
         if (open) for (int i = 0; i < 5; i++) {
             int a = (G.frame / 2 + i * 13) % 40;
@@ -224,13 +141,27 @@ static void draw_props(void) {
     }
     if (r->bench_x) {
         float x = (float)r->bench_x, y = floor_y;
-        rect(x - 16, y - 7, 32, 3, RGB(150,112,76));
-        rect(x - 13, y - 4, 3, 4, RGB(90,70,52)); rect(x + 10, y - 4, 3, 4, RGB(90,70,52));
-        rect(x + 22, y - 38, 2, 38, RGB(90,92,104));
-        ellipse(x + 23, y - 40, 11 + wave(G.frame * 3), 11 + wave(G.frame * 3), RGBA(255,200,110,50));
-        ellipse(x + 23, y - 40, 4, 5, RGB(255,214,140));
-        if (near_x(x)) prompt(x, y - 66, "UP: REST");
-        if (G.p.state == PS_SIT && G.p.t > 8) prompt(x, y - 66, "TRIANGLE: RELICS");
+        int rest = G.p.state == PS_SIT;
+        float lit = rest ? clampf(G.p.t / 20.0f, 0, 1) : 0;
+        if (rest) {                                      /* the lamp flares and lights you up */
+            glow(x + 2, y - 18, 40 + 52 * lit, 34 + 32 * lit, RGBA(255,196,110, (int)(40 + 90 * lit)));
+            tri3(x + 27, y - 44, RGBA(255,224,160,(int)(110 * lit)), x - 30, y, RGBA(255,200,120,0), x + 24, y, RGBA(255,200,120,0));
+        }
+        /* a high-backed iron and timber bench */
+        for (int side = -1; side <= 1; side += 2) {
+            limb(x + side * 19, y, x + side * 18, y - 27, 3, 3, RGB(120,124,140));
+            ellipse(x + side * 18, y - 29, 3, 3, RGB(170,174,190));
+            limb(x + side * 15, y - 8, x + side * 19, y, 3, 3, RGB(100,104,120));
+        }
+        rect(x - 18, y - 26, 36, 4, RGB(150,106,70)); rect(x - 18, y - 26, 36, 1, RGB(214,166,112));
+        rect(x - 18, y - 19, 36, 3, RGB(128,90,60));
+        rect(x - 21, y - 10, 42, 4, RGB(176,128,84)); rect(x - 21, y - 10, 42, 1, RGB(244,200,140));
+        rect(x + 27, y - 44, 3, 44, RGB(110,114,130)); limb(x + 28, y - 44, x + 28, y - 50, 2, 2, RGB(110,114,130));
+        float fl = 11 + wave(G.frame * 3) * (rest ? 2 : 1);
+        glow(x + 28.5f, y - 44, fl + 8 * lit + 6, fl + 8 * lit + 6, RGBA(255,200,110, (int)(80 + 90 * lit)));
+        ellipse(x + 28.5f, y - 44, 4 + lit, 6 + lit, RGB(255,220,150)); ellipse(x + 28.5f, y - 43, 2, 3, RGB(255,250,224));
+        rect(x + 24, y - 52, 10, 2, RGB(110,114,130));
+        if (near_x(x)) prompt(x, y - 68, "UP: REST");
     }
     if (r->npc != NPC_NONE) {
         float x = (float)r->npc_x, y = floor_y, br = wave(G.frame);
@@ -260,7 +191,7 @@ static void draw_props(void) {
         uint32_t c = r->item_kind == IT_ABILITY ? RGB(255,224,150) : r->item_kind == IT_RELIC ? RGB(150,255,200)
                    : r->item_kind == IT_SHARD ? RGB(244,244,250) : r->item_kind == IT_VESSEL ? RGB(150,210,255)
                    : r->item_kind == IT_ORE ? RGB(180,180,255) : RGB(255,190,90);
-        ellipse(x, y, 14 + wave(G.frame * 2) * 2, 14 + wave(G.frame * 2) * 2, (c & 0x00ffffffu) | 0x2c000000u);
+        glow(x, y, 26 + wave(G.frame * 2) * 3, 26 + wave(G.frame * 2) * 3, fade_to(c, 120));
         if (r->item_kind == IT_RELIC) { ring(x, y, 8, 3, c); rect(x - 2, y - 2, 4, 4, c); }
         else if (r->item_kind == IT_SHARD) { quad(x - 6, y - 3, x - 1, y - 9, x + 1, y + 8, x - 4, y + 1, c); }
         else if (r->item_kind == IT_VESSEL) { ellipse(x, y + 2, 6, 6, c); rect(x - 2, y - 9, 4, 6, c); }
@@ -274,7 +205,7 @@ static void draw_props(void) {
     }
     if (G.save.drop_amt && G.save.drop_room == G.room) {
         float x = (float)G.save.drop_x, y = (float)G.save.drop_y - 16 + wave(G.frame) * 4;
-        ellipse(x, y, 8, 10, RGBA(255,150,50,120)); ellipse(x, y + 2, 4, 5, RGB(255,220,140));
+        glow(x, y, 20, 22, RGBA(255,150,50,180)); ellipse(x, y + 2, 4, 5, RGB(255,220,140));
     }
 }
 
@@ -289,6 +220,10 @@ static void draw_hazards(void) {
         static const uint32_t HOT[9] = { RGB(255,150,60), RGB(255,120,30), RGB(255,110,150), RGB(90,220,200),
             RGB(200,236,90), RGB(160,220,255), RGB(150,230,130), RGB(206,150,255), RGB(255,196,70) };
         uint32_t hot = HOT[z->style], soft = (hot & 0x00ffffffu) | 0x78000000u, pale = RGB(255,250,228);
+        if (z->type == HZ_BOLT || z->type == HZ_LOB) glow(x, y, z->w * 1.5f, z->w * 1.5f, fade_to(hot, 90));
+        else if (z->type == HZ_ORB) glow(x, y, 16, 16, RGBA(196,110,255,100));
+        else if (z->type == HZ_SPIRIT) glow(x, y, 28, 20, RGBA(255,180,100,110));
+        else if (z->type == HZ_SHOCK) glow(x, FLOOR_Y - 4, 18, z->h, RGBA(255,150,50,100));
         switch (z->type) {
         case HZ_BOLT: ellipse(x - z->vx * 2, y - z->vy * 2, z->w * 0.35f, z->w * 0.35f, soft);
             ellipse(x, y, z->w * 0.6f, z->w * 0.6f, hot); ellipse(x, y, z->w * 0.28f, z->w * 0.28f, pale); break;
@@ -361,89 +296,179 @@ static int doors_meet(int a) {              /* next to a room you have been in *
     return 0;
 }
 
+typedef struct { float x0, y0, x1, y1; } Clip;
+static void crect(const Clip *k, float x0, float y0, float x1, float y1, uint32_t c) {
+    x0 = clampf(x0, k->x0, k->x1); x1 = clampf(x1, k->x0, k->x1);
+    y0 = clampf(y0, k->y0, k->y1); y1 = clampf(y1, k->y0, k->y1);
+    if (x1 > x0 && y1 > y0) rect(x0, y0, x1 - x0, y1 - y0, c);
+}
+/* fills each run of set bits; lo/hi pick the part of the tile row to cover:
+   0 = whole row, -1 = its top pixel, +1 = its bottom pixel */
+static void map_runs(const Clip *k, unsigned bits, float x, float tw, float y0, float y1, uint32_t c) {
+    for (int a = 0; bits >> a; ) {
+        if (!((bits >> a) & 1)) { a++; continue; }
+        int e = a; while ((bits >> e) & 1) e++;
+        crect(k, (float)(int)(x + a * tw), y0, (float)(int)(x + e * tw), y1, c);
+        a = e;
+    }
+}
+/* the room's true outline, from its 80x68 tile mask */
+static void map_shape(const Clip *k, const Room *r, float x, float y, float cw, float ch, uint32_t fill, uint32_t edge) {
+    float tw = cw / 8.0f, th = ch / 4.0f;
+    int rows = r->gh * 4;
+    for (int j = 0; j < rows; j++) {
+        unsigned b = r->shape[j], up = j ? r->shape[j - 1] : 0, dn = j + 1 < rows ? r->shape[j + 1] : 0;
+        float y0 = (float)(int)(y + j * th), y1 = (float)(int)(y + (j + 1) * th);
+        if (fill) map_runs(k, b, x, tw, y0, y1, fill);
+        map_runs(k, b & ~up, x, tw, y0, y0 + 1, edge);
+        map_runs(k, b & ~dn, x, tw, y1 - 1, y1, edge);
+        for (unsigned m = b & ~(b << 1), c = 0; m; m >>= 1, c++)
+            if (m & 1) crect(k, (float)(int)(x + c * tw), y0, (float)(int)(x + c * tw) + 1, y1, edge);
+        for (unsigned m = b & ~(b >> 1), c = 0; m; m >>= 1, c++)
+            if (m & 1) crect(k, (float)(int)(x + (c + 1) * tw) - 1, y0, (float)(int)(x + (c + 1) * tw), y1, edge);
+    }
+}
+static int inside(const Clip *k, float x, float y, float m) {
+    return x > k->x0 + m && x < k->x1 - m && y > k->y0 + m && y < k->y1 - m;
+}
+
 /* draws one biome's explored rooms; (mx,my) is the screen position of cell 0,0 */
-static void map_rooms(int biome, float mx, float my, float cw, float ch, int full) {
-    float vx0 = 0, vx1 = SCREEN_W, vy0 = 0, vy1 = SCREEN_H;
-    if (!full) { vx0 = 398; vx1 = 472; vy0 = 8; vy1 = 48; }
+static void map_rooms(int biome, float mx, float my, float cw, float ch, const Clip *k, int full) {
+    const Theme *t = &THEME[biome];
     for (int i = 0; i < ROOM_COUNT; i++) {
         const Room *r = &ROOMS[i];
         if (r->biome != biome) continue;
+        float x = mx + r->gx * cw, y = my + r->gy * ch;
+        if (x > k->x1 || y > k->y1 || x + r->gw * cw < k->x0 || y + r->gh * ch < k->y0) continue;
         int seen = room_visited(i);
-        if (!seen && !doors_meet(i)) continue;
-        float x = mx + r->gx * cw, y = my + r->gy * ch, w = r->gw * cw, h = r->gh * ch;
-        float cx0 = clampf(x + 1, vx0, vx1), cx1 = clampf(x + w - 1, vx0, vx1);
-        float cy0 = clampf(y + 1, vy0, vy1), cy1 = clampf(y + h - 1, vy0, vy1);
-        if (cx1 <= cx0 || cy1 <= cy0) continue;
-        uint32_t fill = !seen ? RGBA(90,96,120,50) : i == G.room ? RGB(86,104,150) : (THEME[biome].back);
-        rect(cx0, cy0, cx1 - cx0, cy1 - cy0, fill);
-        if (!seen) { if (full) text((int)(x + w/2) - 2, (int)(y + h/2) - 3, 1, RGB(130,136,160), "-"); continue; }
-        if (!full) continue;
-        uint32_t edge = THEME[biome].edge;
-        rect(x+1, y+1, w-2, 1, edge); rect(x+1, y+h-2, w-2, 1, edge);
-        rect(x+1, y+1, 1, h-2, edge); rect(x+w-2, y+1, 1, h-2, edge);
-        for (int row = 0; row < r->gh; row++) {         /* doorways */
-            if (r->door_l & (1 << row)) rect(x - 1, y + row * ch + ch * 0.55f, 3, 7, RGB(255,255,255));
-            if (r->door_r & (1 << row)) rect(x + w - 2, y + row * ch + ch * 0.55f, 3, 7, RGB(255,255,255));
+        if (!seen) {                                     /* glimpsed through a doorway */
+            if (doors_meet(i)) map_shape(k, r, x, y, cw, ch, RGBA(90,96,128,34), RGBA(130,138,170,110));
+            continue;
         }
-        float ix = x + w / 2, iy = y + h - 10;
-        if (r->bench_x) { rect(ix - 17, iy, 9, 2, RGB(255,255,255)); rect(ix - 16, iy + 2, 1, 3, RGB(255,255,255)); rect(ix - 10, iy + 2, 1, 3, RGB(255,255,255)); }
-        if (r->gate_to >= 0) { rect(ix - 4, y + h - 20, 8, 8, RGB(120,220,255)); rect(ix - 2, y + h - 18, 4, 6, RGB(20,30,50)); }
-        if (r->npc != NPC_NONE) text((int)ix + 8, (int)y + 5, 1, RGB(120,255,170), r->npc == NPC_SMITH ? "S" : "P");
+        uint32_t fill = i == G.room ? mixc(t->far, t->edge, 100) : mixc(t->far, t->edge, 34);
+        map_shape(k, r, x, y, cw, ch, fill, i == G.room ? RGB(255,255,255) : t->edge);
+    }
+    /* doorways and landmarks go on top, at their real places */
+    for (int i = 0; i < ROOM_COUNT; i++) {
+        const Room *r = &ROOMS[i];
+        if (r->biome != biome || !room_visited(i)) continue;
+        float x = mx + r->gx * cw, y = my + r->gy * ch, w = r->gw * cw;
+        float sx = cw / CELL_W, sy = ch / CELL_H;
+        for (int row = 0; row < r->gh; row++) {
+            float top = y + (row * CELL_H + 150) * sy, bot = y + (row * CELL_H + 234) * sy;
+            if (r->door_l & (1 << row)) crect(k, (float)(int)x - 2, top, (float)(int)x + 2, bot, RGB(255,244,214));
+            if (r->door_r & (1 << row)) crect(k, (float)(int)(x + w) - 2, top, (float)(int)(x + w) + 2, bot, RGB(255,244,214));
+        }
+        float floor_y = y + (r->gh * CELL_H - 52) * sy;
+        int icon = full ? 2 : 1;
+        if (r->bench_x) {
+            float ix = x + r->bench_x * sx;
+            if (inside(k, ix, floor_y, 5)) {
+                rect(ix - 2.5f * icon, floor_y - icon, 5.0f * icon, (float)icon, RGB(255,255,255));
+                rect(ix - 2.5f * icon, floor_y, (float)icon, (float)icon + 1, RGB(255,255,255));
+                rect(ix + 1.5f * icon, floor_y, (float)icon, (float)icon + 1, RGB(255,255,255));
+            }
+        }
+        if (r->gate_to >= 0) {
+            float ix = x + r->gate_x * sx;
+            if (inside(k, ix, floor_y, 6)) {
+                uint32_t c = THEME[ROOMS[r->gate_to].biome].edge;
+                rect(ix - 2.0f * icon, floor_y - 3.0f * icon, 4.0f * icon, 4.0f * icon + 1, c);
+                rect(ix - icon, floor_y - 2.0f * icon, 2.0f * icon, 3.0f * icon + 1, RGB(10,14,26));
+            }
+        }
+        if (r->npc != NPC_NONE) {
+            float ix = x + r->npc_x * sx;
+            if (inside(k, ix, floor_y, 5)) {
+                if (full) text((int)ix - 2, (int)floor_y - 6, 1, RGB(120,255,170), r->npc == NPC_SMITH ? "S" : "P");
+                else rect(ix - 1.5f, floor_y - 3, 3, 3, RGB(120,255,170));
+            }
+        }
         if (r->boss != BOSS_NONE) {
+            float ix = x + w / 2, iy = y + r->gh * ch * 0.45f, q = 3.0f * icon;
             int dead = (G.save.bosses >> r->boss) & 1;
-            quad(ix - 6, y + 12, ix, y + 6, ix + 6, y + 12, ix, y + 18, dead ? RGB(110,116,136) : RGB(236,80,70));
+            if (inside(k, ix, iy, q)) {
+                quad(ix - q, iy, ix, iy - q, ix + q, iy, ix, iy + q, dead ? RGB(130,136,156) : RGB(244,80,68));
+                if (!dead) quad(ix - q/2.5f, iy, ix, iy - q/2.5f, ix + q/2.5f, iy, ix, iy + q/2.5f, RGB(255,220,200));
+            }
         }
-        if (r->item_kind && !((G.save.items[r->item_id >> 5] >> (r->item_id & 31)) & 1))
-            quad(ix + 9, iy + 1, ix + 13, iy - 4, ix + 17, iy + 1, ix + 13, iy + 6, RGB(255,214,120));
+        if (r->item_kind && !((G.save.items[r->item_id >> 5] >> (r->item_id & 31)) & 1)) {
+            float ix = x + r->item_x * sx, iy = y + (r->item_y - 24) * sy, q = 2.0f * icon;
+            if (inside(k, ix, iy, q)) quad(ix - q, iy, ix, iy - q, ix + q, iy, ix, iy + q, RGB(255,214,110));
+        }
     }
     /* you are here */
-    if ((G.frame & 24) != 0 && ROOMS[G.room].biome == biome) {
+    if (ROOMS[G.room].biome == biome) {
         const Room *r = &ROOMS[G.room];
         float px = mx + (r->gx + G.p.x / CELL_W) * cw, py = my + (r->gy + (G.p.y - 10) / CELL_H) * ch;
-        if (px >= vx0 && px <= vx1 - 2) rect(px - 2, py - 2, 4, 4, RGB(255,196,100));
+        if (inside(k, px, py, 3) && (G.frame & 32)) glow(px, py, 9, 9, RGBA(255,200,100,180));
+        if (inside(k, px, py, 3)) { rect(px - 2, py - 2, 5, 5, RGB(40,20,10)); rect(px - 1, py - 1, 3, 3, RGB(255,214,120)); }
+    }
+}
+
+static void map_bounds(int b, int *x0, int *y0, int *x1, int *y1) {
+    *x0 = *y0 = 99; *x1 = *y1 = -99;
+    for (int i = 0; i < ROOM_COUNT; i++) {
+        const Room *r = &ROOMS[i];
+        if (r->biome != b) continue;
+        if (r->gx < *x0) *x0 = r->gx;
+        if (r->gy < *y0) *y0 = r->gy;
+        if (r->gx + r->gw > *x1) *x1 = r->gx + r->gw;
+        if (r->gy + r->gh > *y1) *y1 = r->gy + r->gh;
     }
 }
 
 static void draw_map_screen(void) {
     ox = oy = 0;
-    rect(0, 0, SCREEN_W, SCREEN_H, RGB(11,13,21));
-    int b = G.map_biome, x0 = 99, x1 = -99, y0 = 99, y1 = -99, seen = 0, total = 0;
+    int b = G.map_biome, x0, y0, x1, y1, seen = 0, total = 0;
+    vgrad(0, 0, SCREEN_W, SCREEN_H, mixc(THEME[b].sky, RGB(0,0,0), 90), mixc(THEME[b].back, RGB(0,0,0), 120));
+    for (int x = 12; x < SCREEN_W; x += 24) rect((float)x, 40, 1, 184, RGBA(255,255,255,12));
+    for (int y = 52; y < 224; y += 24) rect(0, (float)y, SCREEN_W, 1, RGBA(255,255,255,12));
+    for (int i = 0; i < ROOM_COUNT; i++) if (ROOMS[i].biome == b) { total++; seen += room_visited(i); }
+    map_bounds(b, &x0, &y0, &x1, &y1);
+
+    Clip k = { 8, 40, SCREEN_W - 8, 224 };
+    float cw, ch, cx, cy;                        /* cell size, and the cell point held at centre */
+    if (G.map_wide) {                            /* the whole area at once */
+        cw = clampf(440.0f / (x1 - x0), 24, 72); ch = cw * 0.46f;
+        cx = (x0 + x1) / 2.0f; cy = (y0 + y1) / 2.0f;
+    } else {                                     /* close up, scrollable */
+        cw = 72; ch = 33;
+        if (ROOMS[G.room].biome == b) {
+            cx = ROOMS[G.room].gx + G.p.x / CELL_W; cy = ROOMS[G.room].gy + G.p.y / CELL_H;
+        } else { cx = (x0 + x1) / 2.0f; cy = (y0 + y1) / 2.0f; }
+        cx = clampf(cx + G.map_px / cw, (float)x0, (float)x1);
+        cy = clampf(cy + G.map_py / ch, (float)y0, (float)y1);
+    }
+    float mx = (float)(int)(240 - cx * cw), my = (float)(int)(132 - cy * ch);
+    map_rooms(b, mx, my, cw, ch, &k, !G.map_wide);
+    /* say where each area door you have found leads */
     for (int i = 0; i < ROOM_COUNT; i++) {
         const Room *r = &ROOMS[i];
-        if (r->biome != b) continue;
-        total++; seen += room_visited(i);
-        if (r->gx < x0) x0 = r->gx;
-        if (r->gy < y0) y0 = r->gy;
-        if (r->gx + r->gw > x1) x1 = r->gx + r->gw;
-        if (r->gy + r->gh > y1) y1 = r->gy + r->gh;
-    }
-    ctext(8, 2, THEME[b].edge, BIOME_NAME[b]);
-    ctext(28, 1, RGB(255,214,150), ROOMS[G.room].biome == b ? ROOMS[G.room].name : "ELSEWHERE");
-    text(16, 28, 1, RGB(150,156,180), "< L");
-    text(446, 28, 1, RGB(150,156,180), "R >");
-    float cw = clampf(440.0f / (x1 - x0), 30, 52), ch = 40;
-    map_rooms(b, 240 - (x0 + x1) * cw / 2, 108 - (y0 + y1) * ch / 2, cw, ch, 1);
-    /* where this area's doors lead (only ones you have found) */
-    int line = 0;
-    for (int i = 0; i < ROOM_COUNT && line < 3; i++) {
-        const Room *r = &ROOMS[i];
         if (r->biome != b || r->gate_to < 0 || !room_visited(i)) continue;
-        char s[64], *o = s; const char *a = r->name, *c;
-        while (*a) *o++ = *a++;
-        c = " > "; while (*c) *o++ = *c++;
-        c = room_visited(r->gate_to) ? BIOME_NAME[ROOMS[r->gate_to].biome] : "UNKNOWN"; while (*c) *o++ = *c++;
-        *o = 0; ctext(178 + line++ * 11, 1, RGB(130,210,245), s);
+        float ix = mx + (r->gx + (float)r->gate_x / CELL_W) * cw, iy = my + (r->gy + r->gh) * ch + 2;
+        const char *n = room_visited(r->gate_to) ? BIOME_NAME[ROOMS[r->gate_to].biome] : "UNKNOWN";
+        int half = textw(n, 1) / 2;
+        if (!inside(&k, ix, iy + 4, 6)) continue;
+        float tx = clampf(ix, k.x0 + half + 2, k.x1 - half - 2);
+        rect(tx - half - 2, iy - 1, (float)half * 2 + 4, 10, RGBA(0,0,0,190));
+        text((int)tx - half, (int)iy, 1, THEME[ROOMS[r->gate_to].biome].edge, n);
     }
-    char s[48], *o = put_int(s, seen, 1); const char *a = " OF "; while (*a) *o++ = *a++;
-    o = put_int(o, total, 1); a = " ROOMS HERE"; while (*a) *o++ = *a++; *o = 0;
-    ctext(214, 1, RGB(170,176,196), s);
-    rect(34, 232, 8, 8, RGB(236,80,70));    text(46, 233, 1, RGB(170,176,196), "BOSS");
-    rect(88, 232, 8, 8, RGB(255,214,120));  text(100, 233, 1, RGB(170,176,196), "ITEM");
-    rect(142, 236, 9, 2, RGB(255,255,255)); text(156, 233, 1, RGB(170,176,196), "BENCH");
-    rect(204, 232, 8, 8, RGB(120,220,255)); text(216, 233, 1, RGB(170,176,196), "DOOR");
-    text(262, 233, 1, RGB(120,255,170), "P S"); text(284, 233, 1, RGB(170,176,196), "TRADERS");
-    rect(346, 234, 4, 4, RGB(255,196,100)); text(354, 233, 1, RGB(170,176,196), "YOU");
-    ctext(254, 1, RGB(130,136,160), "L/R: OTHER AREAS     SELECT: CLOSE");
+    vgrad(0, 0, SCREEN_W, 40, RGBA(0,0,0,200), RGBA(0,0,0,60));
+    ctext(7, 2, THEME[b].edge, BIOME_NAME[b]);
+    ctext(27, 1, RGB(255,224,170), ROOMS[G.room].biome == b ? ROOMS[G.room].name : "ELSEWHERE");
+    text(14, 12, 1, RGB(170,176,200), "< L");
+    text(448, 12, 1, RGB(170,176,200), "R >");
+    char s[48], *o = put_int(s, seen, 1); *o++ = '/'; o = put_int(o, total, 1); const char *a = " ROOMS"; while (*a) *o++ = *a++; *o = 0;
+    text(14, 27, 1, RGB(170,176,196), s);
+    quad(30, 236, 35, 231, 40, 236, 35, 241, RGB(244,80,68));      text(44, 233, 1, RGB(170,176,196), "BOSS");
+    quad(88, 236, 92, 232, 96, 236, 92, 240, RGB(255,214,110));    text(100, 233, 1, RGB(170,176,196), "ITEM");
+    rect(142, 234, 10, 2, RGB(255,255,255)); rect(142, 236, 2, 3, RGB(255,255,255)); rect(150, 236, 2, 3, RGB(255,255,255)); text(156, 233, 1, RGB(170,176,196), "BENCH");
+    rect(206, 232, 8, 9, RGB(120,220,255)); rect(208, 234, 4, 7, RGB(10,14,26)); text(218, 233, 1, RGB(170,176,196), "AREA DOOR");
+    text(288, 233, 1, RGB(120,255,170), "P S"); text(310, 233, 1, RGB(170,176,196), "TRADERS");
+    rect(370, 234, 5, 5, RGB(255,214,120)); text(379, 233, 1, RGB(170,176,196), "YOU");
+    ctext(254, 1, RGB(150,156,180), G.map_wide ? "SQUARE: CLOSE UP    L/R: AREAS    SELECT: CLOSE"
+                                                : "D-PAD: SCROLL   SQUARE: WHOLE AREA   L/R: AREAS   SELECT: CLOSE");
 }
 
 static void draw_item_screen(void) {
@@ -507,8 +532,9 @@ static void draw_hud(void) {
     }
     if (G.adventure) {                                  /* minimap, centred on this room */
         const Room *r = &ROOMS[G.room];
-        rect(398, 8, 74, 40, RGBA(0,0,0,140));
-        map_rooms(r->biome, 435 - (r->gx + p->x / CELL_W) * 24, 28 - (r->gy + (p->y - 10) / CELL_H) * 16, 24, 16, 0);
+        Clip k = { 368, 9, 471, 67 };
+        rect(366, 7, 107, 62, RGBA(200,206,230,90)); rect(367, 8, 105, 60, RGBA(6,8,14,215));
+        map_rooms(r->biome, (float)(int)(420 - (r->gx + p->x / CELL_W) * 56), (float)(int)(38 - (r->gy + (p->y - 10) / CELL_H) * 26), 56, 26, &k, 0);
         char cs[16]; *put_int(cs, G.save.cinders, 1) = 0;
         ellipse(52, 45, 3, 4, RGB(255,170,60)); text(60, 42, 1, RGB(255,214,150), cs);
         if (p->maxsoul > SOUL_MAX) ring(24, 24, 20, 1, RGB(150,210,255));
@@ -520,6 +546,13 @@ static void draw_hud(void) {
         } else if (G.name_t && G.mode == BOSS_NONE && G.screen == SC_PLAY)
             ctext(58, 1, RGBA(240,236,228, G.name_t > 40 ? 255 : G.name_t * 6), r->name);
         if (G.msg_t && G.screen == SC_PLAY) ctext(120, 1, RGB(255,210,170), G.msg);
+    }
+
+    if (G.adventure && p->state == PS_SIT && G.screen == SC_PLAY) {
+        int a = p->t > 25 ? 255 : p->t * 10;
+        vgrad(0, 200, SCREEN_W, 72, RGBA(0,0,0,0), RGBA(0,0,0, a * 3 / 4));
+        ctext(236, 2, RGBA(255,214,150,a), "RESTING");
+        ctext(256, 1, RGBA(220,222,232,a), "TRIANGLE: RELICS      LEFT, RIGHT OR JUMP: STAND UP");
     }
 
     if (G.mode < BOSS_DUMMY && G.b.state != BS_DEAD && (!G.adventure || G.fighting)) {
@@ -548,12 +581,17 @@ static const char *ACTION_NAME[AC_COUNT] = { "JUMP", "ATTACK", "DASH", "FOCUS / 
 
 void game_draw(void) {
     if (G.screen == SC_TITLE) {
-        background();
-        ctext(24, 5, RGB(244,238,226), "ASHEN VOW");
-        const char *m[] = { G.save.started ? "CONTINUE" : "ADVENTURE", "NEW GAME", "BOSS HALL", "TRAINING ROOM", "CONTROLS", "QUIT" };
-        menu_list(96, m, 6);
-        if (G.new_arm) ctext(224, 1, RGB(236,110,90), "THIS ERASES YOUR JOURNEY. PRESS CROSS AGAIN.");
-        ctext(252, 1, RGB(120,124,140), "CROSS: SELECT");
+        draw_title_art();
+        const char *m[] = { G.save.started ? "CONTINUE" : "ADVENTURE", "NEW GAME", "COLOSSEUM", "TRAINING ROOM", "CONTROLS", "QUIT" };
+        for (int i = 0; i < 6; i++) {
+            int sel = i == G.menu, locked = i == 2 && !G.save.finished, y = 106 + i * 20;
+            if (sel) { hgrad(24, (float)y - 4, 190, 21, RGBA(255,160,70,110), RGBA(255,160,70,0)); text(34, y, 2, RGB(255,214,140), ">"); }
+            text(52, y, 2, locked ? RGB(100,92,100) : sel ? RGB(255,230,180) : RGB(190,186,196), m[i]);
+            if (locked) { ring(172, (float)y + 4, 4, 2, RGB(130,118,120)); rect(167, (float)y + 5, 11, 9, RGB(130,118,120)); rect(171, (float)y + 7, 3, 4, RGB(30,22,26)); }
+        }
+        if (G.msg_t) ctext(236, 1, RGB(255,190,130), G.msg);
+        if (G.new_arm) ctext(236, 1, RGB(236,110,90), "THIS ERASES YOUR JOURNEY. PRESS CROSS AGAIN.");
+        text(52, 254, 1, RGB(150,140,150), "CROSS: SELECT");
         return;
     }
     if (G.screen == SC_CONTROLS) {
@@ -572,28 +610,35 @@ void game_draw(void) {
     }
 
     if (G.screen == SC_HALL) {
-        background();
-        ctext(14, 3, RGB(244,238,226), "BOSS HALL");
+        draw_background();
+        rect(40, 8, 400, 255, RGBA(8,6,10,185)); rect(40, 8, 400, 2, RGB(255,194,100)); rect(40, 261, 400, 2, RGB(255,194,100));
+        ctext(17, 3, RGB(255,214,140), "THE COLOSSEUM");
+        text(342, 44, 1, RGB(150,146,160), "WINS"); text(386, 44, 1, RGB(150,146,160), "BEST");
         for (int i = 0; i <= BOSS_COUNT; i++) {
             const char *n = i < BOSS_COUNT ? BOSS_NAME[i] : "BACK";
-            uint32_t c = i == G.menu ? RGB(255,198,112) : RGB(160,164,180);
-            text(110, 50 + i * 18, 2, c, n);
-            if (i == G.menu) text(92, 50 + i * 18, 2, c, ">");
+            int y = 56 + i * 17;
+            uint32_t c = i == G.menu ? RGB(255,214,140) : RGB(190,188,200);
+            if (i == G.menu) { hgrad(46, (float)y - 3, 388, 16, RGBA(255,150,60,120), RGBA(255,150,60,10)); text(52, y + 1, 1, c, ">"); }
+            text(66, y + 1, 1, c, n);
+            if (i < BOSS_COUNT) {
+                char t[16]; *put_int(t, G.save.wins[i], 1) = 0; text(348, y + 1, 1, c, t);
+                if (G.save.best[i]) { time_str(t, G.save.best[i]); text(386, y + 1, 1, c, t); }
+                else text(386, y + 1, 1, RGB(100,96,110), "-:--");
+                quad(330, y + 4, 334, y, 338, y + 4, 334, y + 8, G.save.wins[i] ? THEME[i].edge : RGB(70,66,80));
+            }
         }
-        if (G.menu < BOSS_COUNT && G.save.best[G.menu]) {
-            char t[24] = "BEST "; time_str(t + 5, G.save.best[G.menu]); ctext(238, 1, RGB(190,194,208), t);
-        }
-        ctext(256, 1, RGB(120,124,140), "CROSS: FIGHT    CIRCLE: BACK");
+        ctext(232, 1, RGB(170,166,182), "YOU FIGHT WITH YOUR OWN BLADE, HEALTH AND RELICS.");
+        ctext(250, 1, RGB(255,214,150), "CROSS: FIGHT    TRIANGLE: RELICS    CIRCLE: BACK");
         return;
     }
     if (G.screen == SC_RELICS) { draw_relics_screen(); return; }
     if (G.screen == SC_SHOP || G.screen == SC_SMITH) { draw_shop_screen(); return; }
     if (G.screen == SC_MAP) { draw_map_screen(); return; }
 
-    background();
+    draw_background();
     ox = -(int)G.cam; oy = -(int)G.camy;
     if (G.shake) { ox += (G.frame & 1) ? 2 : -2; oy += (G.frame & 2) ? 1 : -1; }
-    draw_level();
+    draw_terrain();
     draw_props();
     draw_foes();
     draw_boss();
@@ -602,6 +647,7 @@ void game_draw(void) {
     for (int i = 0; i < MAX_PART; i++)
         if (G.part[i].life) rect(G.part[i].x - 1, G.part[i].y - 1, 3, 3, G.part[i].col);
     ox = oy = 0;
+    draw_vignette();
     if (G.fade) rect(0, 0, SCREEN_W, SCREEN_H, RGBA(0,0,0, G.fade > 16 ? 255 : G.fade * 15));
     draw_hud();
 
@@ -613,6 +659,7 @@ void game_draw(void) {
         ctext(64, 3, RGB(255,210,130), "THE VOW IS KEPT");
         char t[40] = "JOURNEY TIME "; time_str(t + 13, G.save.play_f); ctext(112, 2, RGB(220,224,236), t);
         ctext(146, 1, RGB(180,184,200), "THE LAMP BURNS ON.");
+        ctext(168, 2, RGB(255,214,140), "THE COLOSSEUM IS OPEN");
         if (G.endt >= 90) ctext(200, 1, RGB(150,154,170), "CROSS: MAIN MENU");
     } else if (G.screen == SC_PAUSE) {
         rect(0, 0, SCREEN_W, SCREEN_H, RGBA(6,8,14,200));
@@ -631,7 +678,7 @@ void game_draw(void) {
             *o++ = ' '; *o++ = '/'; *o++ = ' '; o = put_int(o, 100, 1); *o = 0;
             ctext(104, 1, RGB(200,204,216), s);
         }
-        const char *m[] = { "FIGHT AGAIN", "MAIN MENU" };
-        menu_list(166, m, 2);
+        const char *m[] = { "FIGHT AGAIN", G.hero ? "COLOSSEUM" : "MAIN MENU", "MAIN MENU" };
+        menu_list(166, m, G.hero ? 3 : 2);
     }
 }

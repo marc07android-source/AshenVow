@@ -37,17 +37,18 @@ static const struct { int kind, arg, price; } SHOP[] = {
 static const int TEMPER_ORE[4]  = { 1, 1, 2, 3 };
 static const int TEMPER_COST[4] = { 80, 200, 400, 650 };
 
-int has(int r) { return G.adventure && ((G.save.equip >> r) & 1); }
+#define OWN (G.adventure || G.hero)  /* the journey's upgrades count here and in the Colosseum */
+int has(int r) { return OWN && ((G.save.equip >> r) & 1); }
 int notch_total(void) { return 3 + G.save.wicks; }
 int notch_used(void) {
     int n = 0;
     for (int i = 0; i < RELIC_COUNT; i++) if ((G.save.equip >> i) & 1) n += RELICS[i].cost;
     return n;
 }
-int stat_maxhp(void)   { return G.adventure ? HP_MAX + G.save.shards / 4 + (has(RL_HUSK) ? 2 : 0) : HP_MAX; }
-int stat_maxsoul(void) { return G.adventure ? SOUL_MAX + 33 * G.save.vessels : SOUL_MAX; }
+int stat_maxhp(void)   { return OWN ? HP_MAX + G.save.shards / 4 + (has(RL_HUSK) ? 2 : 0) : HP_MAX; }
+int stat_maxsoul(void) { return OWN ? SOUL_MAX + 33 * G.save.vessels : SOUL_MAX; }
 int stat_nail(void) {
-    int d = 10 + (G.adventure ? 3 * G.save.temper : 0);
+    int d = 10 + (OWN ? 3 * G.save.temper : 0);
     if (has(RL_LASTLIGHT) && P.hp == 1) d = d * 7 / 4;
     return d;
 }
@@ -55,7 +56,7 @@ int stat_soulcost(void) { return has(RL_FRUGAL) ? 24 : SOUL_COST; }
 int stat_soulgain(void) { return has(RL_DEEPLAMP) ? SOUL_GAIN + 6 : SOUL_GAIN; }
 int stat_spell(int base) {
     if (has(RL_BRIGHT)) base = base * 7 / 5;
-    if (G.adventure) base += base * G.save.temper / 10;      /* spells keep pace a little */
+    if (OWN) base += base * G.save.temper / 10;      /* spells keep pace a little */
     return base;
 }
 void stats_apply(void) {
@@ -96,6 +97,9 @@ void pickup(int kind, int arg) {
 /* ------------------------------ menus ---------------------------------- */
 static void say(const char *m) { G.msg = m; G.msg_t = 110; }
 static void leave(void) {
+    if (!G.adventure) {                          /* opened from the Colosseum */
+        G.hero = 0; G.screen = SC_HALL; G.menu = G.back_menu; G.msg_t = 0; return;
+    }
     G.screen = SC_PLAY; G.msg_t = 0; P.charge = 0; P.focus_hold = -1; memset(G.buf, 0, sizeof G.buf);
 }
 

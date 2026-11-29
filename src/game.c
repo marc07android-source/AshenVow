@@ -40,6 +40,20 @@ int save_valid(const Save *s) {
     return 1;
 }
 
+/* A v3 file is the first SAVE_V3_SIZE bytes of today's layout, so the journey
+   carries over. Rooms changed shape, so cinders dropped on the floor are
+   handed straight back rather than left somewhere that may now be rock. */
+int save_load(const void *data, int size) {
+    Save s;
+    if (size != (int)sizeof s && size != SAVE_V3_SIZE) return 0;
+    memset(&s, 0, sizeof s);
+    memcpy(&s, data, (size_t)size);
+    if (!save_valid(&s)) return 0;
+    if (size == SAVE_V3_SIZE) { s.cinders += s.drop_amt; s.drop_amt = 0; s.drop_room = -1; }
+    G.save = s;
+    return 1;
+}
+
 int act_held(int a) { return (G.held >> G.save.bind[a]) & 1; }
 int act_take(int a) { int r = G.buf[a] > 0; G.buf[a] = 0; return r; }
 
@@ -150,8 +164,15 @@ void camera_target(float *x, float *y) {
 }
 void camera_snap(void) { camera_target(&G.cam, &G.camy); }
 
+void colosseum_start(int boss) {
+    game_start(boss);
+    G.hero = 1;
+    stats_apply();
+    G.p.hp = G.p.maxhp;
+}
+
 void game_start(int mode) {
-    G.adventure = 0; G.mode = mode; G.screen = SC_PLAY;
+    G.hero = 0; G.adventure = 0; G.mode = mode; G.screen = SC_PLAY;
     G.fight_f = 0; G.hits_taken = 0; G.hitstop = 0; G.shake = 0; G.endt = 0; G.newbest = 0;
     G.fade = 16; G.name_t = 0; G.gate_t = 0; G.fighting = 0; G.biome_t = 0; G.msg_t = 0;
     memset(G.hz, 0, sizeof G.hz); memset(G.part, 0, sizeof G.part); memset(G.foe, 0, sizeof G.foe);
@@ -188,6 +209,10 @@ static void wisp_update(void) {
 static void boss_update_gated(void) {
     if (G.adventure && G.mode != BOSS_NONE && !G.fighting && G.b.state == BS_INTRO) return;  /* waiting */
     boss_update();
+}
+
+static void open_map(void) {
+    G.screen = SC_MAP; G.map_biome = ROOMS[G.room].biome; G.map_px = G.map_py = 0;
 }
 
 static void play_update(void) {
@@ -237,10 +262,13 @@ static void play_update(void) {
         if (++G.endt > 110) {
             int *best = &G.save.best[G.mode];
             if (!*best || G.fight_f < *best) { *best = G.fight_f; G.newbest = 1; G.save_dirty = 1; }
+            if (G.hero && G.save.wins[G.mode] < 999) { G.save.wins[G.mode]++; G.save_dirty = 1; }
             G.screen = SC_WIN; G.menu = 0; G.endt = 0;
         }
     }
 }
+
+static void restart_fight(void) { if (G.hero) colosseum_start(G.mode); else game_start(G.mode); }
 
 static int menu_nav(int count) {
     if (G.pressed & BT_UP)   G.menu = (G.menu + count - 1) % count;
@@ -276,9 +304,10 @@ void game_update(uint32_t held) {
     G.frame++;
     switch (G.screen) {
     case SC_TITLE: {
+        if (G.msg_t) G.msg_t--;
         int was = G.menu;
         int ok = menu_nav(6);
-        if (G.menu != was) G.new_arm = 0;
+        if (G.menu != was) { G.new_arm = 0; G.msg_t = 0; }
         if (ok) {
             G.rng ^= (uint32_t)G.frame * 2654435761u; if (!G.rng) G.rng = 1;
             if (G.menu == 0) world_start(!G.save.started);
@@ -286,23 +315,30 @@ void game_update(uint32_t held) {
                 if (G.save.started && !G.new_arm) G.new_arm = 1;      /* ask twice before erasing */
                 else { G.new_arm = 0; world_start(1); }
             }
-            else if (G.menu == 2) { G.screen = SC_HALL; G.menu = 0; }
+            else if (G.menu == 2) {
+                if (G.save.finished) { G.adventure = 0; G.hero = 0; G.screen = SC_HALL; G.menu = 0; G.msg_t = 0; }
+                else { G.msg = "FINISH THE JOURNEY TO OPEN THE COLOSSEUM"; G.msg_t = 150; }
+            }
             else if (G.menu == 3) game_start(BOSS_DUMMY);
             else if (G.menu == 4) { G.back_screen = SC_TITLE; G.screen = SC_CONTROLS; G.menu = 0; }
             else G.quit = 1;
         }
     } break;
-    case SC_HALL: {                              /* fight any boss on its own */
+    case SC_HALL: {                              /* the Colosseum: rematches, forever */
         if (G.pressed & BT_CIRCLE) { G.screen = SC_TITLE; G.menu = 2; break; }
+        if (G.pressed & BT_TRIANGLE) {           /* change relics between fights */
+            G.back_menu = G.menu; G.adventure = 0; G.hero = 1; G.screen = SC_RELICS; G.menu = 0; G.msg_t = 0;
+            break;
+        }
         if (menu_nav(BOSS_COUNT + 1)) {
-            if (G.menu < BOSS_COUNT) { G.rng ^= (uint32_t)G.frame * 2654435761u; if (!G.rng) G.rng = 1; game_start(G.menu); }
+            if (G.menu < BOSS_COUNT) { G.rng ^= (uint32_t)G.frame * 2654435761u; if (!G.rng) G.rng = 1; colosseum_start(G.menu); }
             else { G.screen = SC_TITLE; G.menu = 2; }
         }
     } break;
     case SC_PLAY:
         if (G.pressed & BT_START) { G.screen = SC_PAUSE; G.menu = 0; break; }
         if (G.pressed & BT_SELECT) {
-            if (G.adventure) { G.screen = SC_MAP; G.map_biome = ROOMS[G.room].biome; break; }
+            if (G.adventure) { open_map(); break; }
             if (G.mode == BOSS_DUMMY) { game_start(BOSS_DUMMY); break; }
         }
         play_update();
@@ -312,14 +348,20 @@ void game_update(uint32_t held) {
         if ((G.pressed & BT_START) || (ok && G.menu == 0)) {
             G.screen = SC_PLAY; G.p.charge = 0; G.p.focus_hold = -1; memset(G.buf, 0, sizeof G.buf);
         } else if (ok) {
-            if (G.menu == 1) { if (G.adventure) { G.screen = SC_MAP; G.map_biome = ROOMS[G.room].biome; } else game_start(G.mode); }
+            if (G.menu == 1) { if (G.adventure) open_map(); else restart_fight(); }
             else if (G.menu == 2) { G.back_screen = SC_PAUSE; G.screen = SC_CONTROLS; G.menu = 0; }
             else { if (G.adventure) G.save_dirty = 1; G.screen = SC_TITLE; G.menu = 0; }
         }
     } break;
     case SC_MAP:
-        if (G.pressed & (BT_LEFT | BT_RIGHT | BT_L | BT_R)) {     /* flip through explored areas */
-            int step = (G.pressed & (BT_RIGHT | BT_R)) ? 1 : BIOME_COUNT - 1;
+        if (!G.map_wide) {                                        /* scroll around */
+            G.map_px = clampf(G.map_px + 4.0f * (((G.held & BT_RIGHT) != 0) - ((G.held & BT_LEFT) != 0)), -1400, 1400);
+            G.map_py = clampf(G.map_py + 3.0f * (((G.held & BT_DOWN) != 0) - ((G.held & BT_UP) != 0)), -300, 300);
+        }
+        if (G.pressed & BT_SQUARE) { G.map_wide = !G.map_wide; G.map_px = G.map_py = 0; }
+        if (G.pressed & (BT_L | BT_R)) {                          /* flip through explored areas */
+            int step = (G.pressed & BT_R) ? 1 : BIOME_COUNT - 1;
+            G.map_px = G.map_py = 0;
             for (int k = 0; k < BIOME_COUNT; k++) {
                 G.map_biome = (G.map_biome + step) % BIOME_COUNT;
                 int seen = 0;
@@ -348,7 +390,12 @@ void game_update(uint32_t held) {
     case SC_WIN:
     case SC_LOSE:
         if (G.endt < 40) { G.endt++; break; }   /* ignore mashed buttons */
-        if (menu_nav(2)) { if (G.menu == 0) game_start(G.mode); else { G.screen = SC_TITLE; G.menu = 0; } }
+        {   int hero = G.hero;
+            if (menu_nav(hero ? 3 : 2)) {
+                if (G.menu == 0) restart_fight();
+                else if (hero && G.menu == 1) { G.screen = SC_HALL; G.menu = G.mode; G.hero = 0; }
+                else { G.screen = SC_TITLE; G.menu = 0; G.hero = 0; }
+            } }
         break;
     }
 }

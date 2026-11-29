@@ -28,15 +28,15 @@ static void flush(void) {
     batch = 0; nvtx = 0;
 }
 
-void gfx_tri(int x0, int y0, int x1, int y1, int x2, int y2, uint32_t col) {
+void gfx_tri3(int x0, int y0, uint32_t c0, int x1, int y1, uint32_t c1, int x2, int y2, uint32_t c2) {
     if (total_vtx + 3 > MAX_FRAME_VTX) return;
     if ((x0 < 0 && x1 < 0 && x2 < 0) || (x0 > SCREEN_W && x1 > SCREEN_W && x2 > SCREEN_W)) return;  /* cull */
     if ((y0 < 0 && y1 < 0 && y2 < 0) || (y0 > SCREEN_H && y1 > SCREEN_H && y2 > SCREEN_H)) return;
     if (!batch) batch = (Vtx *)sceGuGetMemory(BATCH * sizeof(Vtx));
     Vtx *v = batch + nvtx;
-    v[0] = (Vtx){ col, (int16_t)x0, (int16_t)y0, 0, 0 };
-    v[1] = (Vtx){ col, (int16_t)x1, (int16_t)y1, 0, 0 };
-    v[2] = (Vtx){ col, (int16_t)x2, (int16_t)y2, 0, 0 };
+    v[0] = (Vtx){ c0, (int16_t)x0, (int16_t)y0, 0, 0 };
+    v[1] = (Vtx){ c1, (int16_t)x1, (int16_t)y1, 0, 0 };
+    v[2] = (Vtx){ c2, (int16_t)x2, (int16_t)y2, 0, 0 };
     nvtx += 3; total_vtx += 3;
     if (nvtx == BATCH) flush();
 }
@@ -65,7 +65,11 @@ static void gu_init(void) {
     sceGuDisable(GU_TEXTURE_2D);          /* no textures at all */
     sceGuEnable(GU_BLEND);
     sceGuBlendFunc(GU_ADD, GU_SRC_ALPHA, GU_ONE_MINUS_SRC_ALPHA, 0, 0);
-    sceGuShadeModel(GU_FLAT);
+    sceGuShadeModel(GU_SMOOTH);           /* gradients and soft light */
+    static const ScePspIMatrix4 dither = {  /* hides banding in 16-bit colour */
+        { -4, 0, -3, 1 }, { 2, -2, 3, -1 }, { -3, 1, -4, 0 }, { 3, -1, 2, -2 } };
+    sceGuSetDither(&dither);
+    sceGuEnable(GU_DITHER);
     sceGuFinish();
     sceGuSync(0, 0);
     sceDisplayWaitVblankStart();
@@ -95,7 +99,8 @@ static void load_save(void) {
     Save s;
     SceUID fd = sceIoOpen("ashenvow.sav", PSP_O_RDONLY, 0);
     if (fd < 0) return;
-    if (sceIoRead(fd, &s, sizeof s) == (int)sizeof s && save_valid(&s)) G.save = s;
+    int n = sceIoRead(fd, &s, sizeof s);
+    if (n > 0) save_load(&s, n);
     sceIoClose(fd);
 }
 static void write_save(void) {

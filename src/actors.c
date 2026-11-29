@@ -3,6 +3,7 @@
 #include <math.h>
 #include "paint.h"
 #include "boss2.h"
+#include "scenery.h"
 
 #define DEG 0.0174533f
 static float lerp(float a, float b, float k) { return a + (b - a) * clampf(k, 0, 1); }
@@ -49,6 +50,91 @@ static void hero_swing(const Player *p) {
     blade(p->x + p->face * 3, p->y - 10, p->face, head, 18, RGB(200,236,255));
 }
 
+/* Seen from the side, up on the seat: back against the rail, knees forward,
+   feet hanging, the blade propped beside you. Nothing like the standing pose. */
+static void hero_seated(const Player *p) {
+    float k = clampf(p->t / 14.0f, 0, 1);                 /* hop up onto the seat */
+    int f = p->face;
+    float x = p->x - f * 3 * k, floor_y = p->y;
+    float hip = floor_y - 7 - 6 * k - (k < 1 ? wave((int)(k * 32)) * 6 : 0);
+    int asleep = p->t > 150;
+    float br = wave(G.frame / (asleep ? 3 : 2)) * (asleep ? 1.4f : 0.8f);
+    float slump = asleep ? 3.0f : 0;
+    uint32_t cloak = RGB(58,84,118), hood = RGB(86,116,152), leg = RGB(30,34,50), rim = RGB(255,206,140);
+
+    float bx = p->x + f * 26;                             /* the blade, resting against the bench */
+    if (k >= 1) {
+        limb(bx, floor_y - 1, bx - f * 6, floor_y - 25, 2.5f, 3.5f, RGB(210,236,255));
+        limb(bx - f * 9, floor_y - 23, bx - f * 3, floor_y - 26, 2, 2, RGB(180,150,100));
+        limb(bx - f * 6, floor_y - 25, bx - f * 8, floor_y - 31, 2.5f, 2.5f, RGB(140,110,80));
+    }
+    /* scarf draped back over the rail */
+    limb(x - f * 1, hip - 13 + slump, x - f * 10, hip - 14, 4, 3.5f, RGB(238,124,58));
+    limb(x - f * 10, hip - 14, x - f * 15, hip - 2 + wave(G.frame) * 1.5f, 3.5f, 2, RGB(238,124,58));
+    /* legs: thighs along the seat, shins hanging */
+    float knee = x + f * 10, swing = asleep ? 0 : wave(G.frame) * 2.0f;
+    limb(x - f * 1, hip, knee, hip - 1, 5, 4, leg);
+    limb(knee, hip - 1, knee + f * (2 + swing * k), floor_y - (4 - 4 * (1 - k)), 4, 3, leg);
+    limb(knee + f * (1 + swing * k), floor_y - 4, knee + f * (6 + swing * k), floor_y - 4, 3, 2.5f, leg);
+    /* leaning back */
+    float shx = x - f * 5 * k + f * slump, shy = hip - 13 + br * 0.5f + slump * 0.6f;
+    quad(shx - 4, shy, shx + 4, shy, x + f * 6, hip + 2, x - f * 8, hip + 2, cloak);
+    tri(x - f * 8, hip + 2, x - f * 2, hip + 1, x - f * 9, hip + 8, cloak);
+    limb(shx + f * 1, shy + 3, x + f * 7, hip - 3, 3.5f, 2.5f, hood);        /* arm in the lap */
+    limb(shx + f * 4, shy + 1, x + f * 6, hip, 1.2f, 1.2f, rim);            /* lamplight on the front */
+    float hx = shx + f * (1 + slump), hy = shy - 4 + br * 0.4f + slump;
+    ellipse(hx, hy, 6.5f, 6.5f, hood);
+    tri(hx - f*3, hy - 5, hx - f*10, hy - 6 + slump, hx - f*5, hy + 1, hood);
+    ellipse(hx + f*2, hy + 1 + slump * 0.5f, 3.5f, 4, RGB(14,16,24));
+    limb(hx + f * 1, hy - 6, hx + f * 6, hy - 1, 1.2f, 1.2f, rim);
+    if (asleep) rect(hx + f*2 - 2, hy + 2, 4, 1, RGB(160,120,80));          /* eyes shut */
+    else rect(hx + f*2 - 1, hy + slump * 0.5f, 3, 2, RGB(255,196,100));
+    if (k >= 1) for (int i = 0; i < 6; i++) {             /* warmth rising */
+        int a = (G.frame / 2 + i * 17) % 60;
+        rect(p->x - 18 + i * 7 + wave(a * 2 + i * 9) * 3, floor_y - 8 - a * 0.8f, 2, 2, RGBA(255,214,140, 220 - a * 3));
+    }
+}
+
+/* the hero drawn large, for the title screen */
+static void hero_portrait(float x, float y, float s) {
+    uint32_t cloak = RGB(36,52,80), hood = RGB(66,94,130), dark = RGB(12,14,22);
+    float w = wave(G.frame / 2), w2 = wave(G.frame / 2 + 20);
+    glow(x, y - 20 * s, 34 * s, 34 * s, RGBA(255,170,90,70));
+    /* scarf streaming in the wind */
+    float px = x - 1 * s, py = y - 15 * s;
+    for (int i = 0; i < 6; i++) {
+        float nx = px - 5.5f * s, ny = py + wave(G.frame + i * 11) * 1.6f * s + (i > 2 ? 0.8f * s : -0.7f * s);
+        limb(px, py, nx, ny, (3.8f - i * 0.5f) * s, (3.3f - i * 0.5f) * s, i & 1 ? RGB(214,100,46) : RGB(240,128,60));
+        px = nx; py = ny;
+    }
+    limb(x - 2 * s, y - 7 * s, x - 4 * s, y, 3 * s, 2.4f * s, dark);
+    limb(x + 2 * s, y - 7 * s, x + 5 * s, y, 3 * s, 2.4f * s, dark);
+    tri(x, y - 18 * s, x - (10 + w) * s, y - 3 * s, x + 7 * s, y - 4 * s, cloak);
+    tri(x - 2 * s, y - 14 * s, x - (13 + w2) * s, y - 1 * s, x - 4 * s, y - 4 * s, cloak);
+    limb(x + 1 * s, y - 17 * s, x + 7 * s, y - 4.4f * s, 0.8f * s, 0.8f * s, RGB(255,190,120));
+    ellipse(x + 0.5f * s, y - 17 * s, 6.4f * s, 6.4f * s, hood);
+    tri(x - 3 * s, y - 22 * s, x - (11 + w) * s, y - (24 + w2) * s, x - 5 * s, y - 17 * s, hood);
+    ellipse(x + 2.8f * s, y - 16 * s, 3.6f * s, 4.2f * s, dark);
+    glow(x + 3.4f * s, y - 16.4f * s, 4 * s, 3 * s, RGBA(255,190,90,200));
+    rect(x + 2.2f * s, y - 17.2f * s, 2.8f * s, 1.5f * s, RGB(255,214,120));
+    limb(x + 5 * s, y - 9 * s, x + 19 * s, y - 1 * s, 2.2f * s, 0.2f * s, RGB(214,240,255));
+    limb(x + 3.6f * s, y - 12 * s, x + 6.4f * s, y - 7 * s, 1.4f * s, 1.4f * s, RGB(196,164,110));
+}
+
+void draw_title_art(void) {
+    draw_background();
+    ox = oy = 0;
+    glow(392, 160, 150, 120, RGBA(255,150,70,90));
+    ellipse(392, 152, 54, 54, RGBA(255,196,130,215));
+    quad(268, 214, 330, 200, 440, 204, 480, 222, RGB(12,9,13));
+    quad(268, 214, 480, 222, 480, 272, 292, 272, RGB(12,9,13));
+    limb(268, 214, 330, 200, 2, 2, RGB(190,130,100)); limb(330, 200, 440, 204, 2, 2, RGB(190,130,100));
+    hero_portrait(366, 202, 4.6f);
+    ctext(29, 6, RGBA(0,0,0,170), "ASHEN VOW");
+    ctext(26, 6, RGB(255,236,206), "ASHEN VOW");
+    hgrad(80, 78, 160, 2, RGBA(255,160,70,0), RGB(255,160,70)); hgrad(240, 78, 160, 2, RGB(255,160,70), RGBA(255,160,70,0));
+}
+
 void draw_player(void) {
     const Player *p = &G.p;
     float x = p->x, y = p->y; int f = p->face;
@@ -67,6 +153,9 @@ void draw_player(void) {
         }
         return;
     }
+
+    if (p->state == PS_SIT) { hero_seated(p); return; }
+    glow(x, y - 12, 30, 28, RGBA(255,170,96,38));        /* the hero carries a little light */
 
     if (!(p->hurt_inv && (G.frame & 4) && p->state != PS_DIVE && p->state != PS_HURT)) {
         uint32_t cloak = p->state == PS_DASH && p->shade ? RGB(40,20,70) : RGB(46,66,92);
@@ -91,7 +180,6 @@ void draw_player(void) {
         if (p->state == PS_DASH || p->state == PS_SUPER) { lean = f * 6.0f; crouch = 4; flare = 5; lf = -f*6.0f; rf = -f*2.0f; ll = 5; rl = 3; }
         if (p->state == PS_FOCUS) { crouch = 4; bob = wave(G.frame * 4) * 0.8f; flare = 9; hdy = 1; }
         if (p->state == PS_SUPERCHARGE) { crouch = 5; lean = f * 2.0f + ((G.frame & 2) ? 0.7f : -0.7f); }
-        if (p->state == PS_SIT) { crouch = 6; flare = 9; hdy = p->t > 90 ? 2 : 0; bob = wave(G.frame / 2) * 0.5f; lf = f*7.0f; rf = f*4.0f; }
         if (p->state == PS_HURT) { lean = -f * 5.0f; flare = 9; ll = 5; rl = 2; }
         if (p->state == PS_SCREAM) { hdy = -2; flare = 10; }
         if (p->state == PS_DIVE) { flare = 4; ll = 6; rl = 6; hdy = p->t < 10 ? 0 : 3; }
@@ -112,7 +200,7 @@ void draw_player(void) {
         ellipse(hx, hy, p->turn_t ? 4.5f : 6, 6, hood);
         tri(hx - f*3, hy - 5, hx - f*9, hy - 8 - wave(G.frame * 2), hx - f*5, hy, hood);   /* hood tip */
         ellipse(hx + f*2, hy + 1, 3.5f, 4, RGB(14,16,24));
-        if (!(p->state == PS_SIT && p->t > 90) && (G.frame % 200) > 6)
+        if ((G.frame % 200) > 6)
             rect(hx + f*2 - 1, hy, 3, 2, RGB(255,196,100));
         if (sliding) rect(x + p->wall * 4 - 1, top + 3, 3, 4, RGB(200,208,220));    /* claw */
 

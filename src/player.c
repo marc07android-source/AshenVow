@@ -58,6 +58,7 @@ static void set_state(int s) { P.state = s; P.t = 0; }
 
 void player_hurt(float from_x) {
     if (player_invulnerable() || G.god) return;
+    if (G.b.kind < BOSS_DUMMY && G.b.state == BS_DEAD && G.b.hp <= 0 && G.fighting) return;  /* it is over */
     P.hp--; G.hits_taken++;
     P.hurt_inv = has(RL_MOTH) ? 130 : 80;
     if (has(RL_COIL)) {                          /* thorns lash out around you */

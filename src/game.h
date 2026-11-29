@@ -72,6 +72,7 @@ typedef struct {
 #define MAX_FOE 7
 typedef struct {
     int type, hp, flash, dying, hit_id[4], face, state, t, cool;   /* type = species + 1 */
+    int slot;                        /* 1 + place in the room table, 0 = summoned */
     float x, y, vx, vy, home_x, home_y;
 } Foe;
 
@@ -102,6 +103,7 @@ typedef struct {
 } Boss;
 
 #define MAX_PART 64
+#define SAVE_ROOMS 128
 typedef struct { float x, y, vx, vy; int life; uint32_t col; } Part;
 
 enum { SC_TITLE, SC_PLAY, SC_PAUSE, SC_CONTROLS, SC_WIN, SC_LOSE, SC_MAP, SC_ITEM, SC_ENDING,
@@ -115,7 +117,11 @@ typedef struct {
     uint32_t owned, equip;                    /* relics */
     int shards, vessels, wicks, ore, temper, cinders, sold;
     int drop_room, drop_x, drop_y, drop_amt;  /* cinders left where you fell */
+    /* added in v4; everything above matches a v3 save file byte for byte */
+    uint8_t slain[SAVE_ROOMS];                /* per room: one bit per enemy, until you rest */
+    uint16_t wins[BOSS_COUNT];                /* Colosseum victories */
 } Save;
+#define SAVE_V3_SIZE 156
 
 typedef struct {
     int screen, back_screen, menu, mode;      /* mode = BOSS_* */
@@ -125,7 +131,8 @@ typedef struct {
     int frame, fight_f, hits_taken, hitstop, shake, endt, newbest;
     float cam, camy;
     int adventure, room, room_w, room_h, fade, name_t, gate_t, fighting, item, item_kind, new_arm;
-    int map_biome, biome_t, msg_t, wisp_t;
+    int map_biome, biome_t, msg_t, wisp_t, map_wide;
+    float map_px, map_py;                     /* how far the map is scrolled */
     const char *msg;
     int save_now;                             /* write even during play (benches) */
     Foe foe[MAX_FOE];
@@ -137,6 +144,8 @@ typedef struct {
     uint32_t rng;
     Save save;
     int save_dirty, quit;
+    int hero;                                 /* Colosseum: fight with your own upgrades */
+    int back_menu;                            /* Colosseum cursor while choosing relics */
     int god;                                  /* tests only */
 } Game;
 
@@ -148,6 +157,8 @@ void game_draw(void);
 void game_start(int mode);
 void save_defaults(Save *s);
 int  save_valid(const Save *s);
+int  save_load(const void *data, int size);  /* reads this version's or a v3 file */
+void colosseum_start(int boss);
 
 /* shared between player / boss / game */
 void player_reset(void);

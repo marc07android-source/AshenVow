@@ -2,6 +2,7 @@
 #include <string.h>
 #include "game.h"
 #include "boss2.h"
+#include "world.h"
 
 #define B (G.b)
 #define P (G.p)
@@ -40,6 +41,7 @@ int boss_damage(int dmg, int channel, int id, int poise) {
         B.hp = 0; bstate(BS_DEAD); G.hitstop = 20; G.shake = 30;
         for (int i = 0; i < MAX_HAZ; i++) G.hz[i].type = HZ_NONE;
         fx_burst(B.x, B.y - B.h / 2, 48, 0xff30a0ffu, 5.0f);
+        if (G.adventure) world_boss_slain(B.kind);
         return 1;
     }
     if (B.phase == 1 && B.hp <= B.hpmax / 2) {

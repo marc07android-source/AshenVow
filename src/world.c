@@ -75,14 +75,18 @@ static void build(const Room *r) {
         }
         if (from < floor_y) add(x0, from, x1, floor_y, 1);
     }
-    for (int i = 0; i < r->nplat && level_count < MAX_SOLID - 2; i++) level[level_count++] = r->plat[i];
+    for (int i = 0; i < r->nplat; i++)
+        add(r->plat[i].x0, r->plat[i].y0, r->plat[i].x1, r->plat[i].y1, r->plat[i].grip);
     base_count = level_count;
 }
 
 static void spawn_foes(const Room *r) {
     memset(G.foe, 0, sizeof G.foe);
-    for (int i = 0; i < r->nfoe && i < MAX_FOE; i++)
+    for (int i = 0; i < r->nfoe && i < MAX_FOE; i++) {
+        if ((G.save.slain[G.room] >> i) & 1) continue;
         foe_spawn(&G.foe[i], r->foe[i].type - 1, r->foe[i].x, r->foe[i].y);
+        G.foe[i].slot = i + 1;
+    }
 }
 
 void world_load(int id) {
@@ -100,6 +104,20 @@ void world_load(int id) {
     visit(id);
     G.name_t = 150; G.msg_t = 0;
     if (r->biome != old_biome) G.biome_t = 170;
+}
+
+static const int REWARD[BOSS_COUNT] = { AB_DASH, AB_WALL, AB_DJUMP, AB_SHADE, AB_SUPER, 0, 0, 0, 0 };
+static const int PAY[BOSS_COUNT] = { 120, 180, 240, 300, 360, 420, 420, 420, 0 };
+
+/* Called on the killing blow. Everything is banked at once, so quitting during
+   the death animation can neither bring the boss back nor lose its reward. */
+void world_boss_slain(int kind) {
+    if ((G.save.bosses >> kind) & 1) return;
+    G.save.bosses |= 1 << kind;
+    G.save.cinders += PAY[kind];
+    G.save.abil |= REWARD[kind];
+    if (kind == BOSS_FIRST) G.save.finished = 1;
+    G.save_dirty = 1; G.save_now = 1;
 }
 
 static void respawn_at_bench(void) {
@@ -216,7 +234,9 @@ static int interact(const Room *r) {
     if (up && r->bench_x && near_floor(r->bench_x)) {
         P.state = PS_SIT; P.t = 0; P.x = (float)r->bench_x; P.vx = 0; P.charge = 0; P.slash = SL_NONE;
         P.hp = P.maxhp; G.save.bench_room = G.room; G.save_dirty = 1; G.save_now = 1;
+        memset(G.save.slain, 0, sizeof G.save.slain);     /* resting wakes the world */
         spawn_foes(r);
+        G.msg = "RESTED. THE CREATURES STIR AGAIN."; G.msg_t = 150;
         fx_burst(P.x, P.y - 12, 24, 0xff90e0ffu, 2.0f);
     } else if (up && r->gate_to >= 0 && near_floor(r->gate_x)) {
         if (gate_open(r->gate_lock)) { travel_gate(r); return 1; }
@@ -251,6 +271,7 @@ void world_update(void) {
                 G.save.drop_amt = G.save.cinders / 2; G.save.cinders -= G.save.drop_amt;
                 G.save.drop_room = G.room; G.save.drop_x = (int)P.safe_x; G.save.drop_y = (int)P.safe_y;
             }
+            memset(G.save.slain, 0, sizeof G.save.slain);  /* you wake on a bench */
             G.save_dirty = 1;
             respawn_at_bench();
         }
@@ -269,16 +290,12 @@ void world_update(void) {
             set_gates(1);
         }
         if (G.fighting && G.b.state == BS_DEAD && G.b.t > 120) {
-            static const int REWARD[BOSS_COUNT] = { AB_DASH, AB_WALL, AB_DJUMP, AB_SHADE, AB_SUPER, 0, 0, 0, 0 };
-            static const int PAY[BOSS_COUNT] = { 120, 180, 240, 300, 360, 420, 420, 420, 0 };
             int kind = G.b.kind;
-            G.save.bosses |= 1 << kind; G.save_dirty = 1;
-            G.save.cinders += PAY[kind];
             G.fighting = 0; G.mode = BOSS_NONE; G.b.kind = BOSS_NONE; G.b.t = 1000;
             set_gates(0);
             memset(G.hz, 0, sizeof G.hz); memset(G.foe, 0, sizeof G.foe);
             if (REWARD[kind]) world_grant(REWARD[kind]);
-            else if (kind == BOSS_FIRST) { G.save.finished = 1; G.screen = SC_ENDING; G.endt = 0; }
+            else if (kind == BOSS_FIRST) { G.screen = SC_ENDING; G.endt = 0; }
             else { G.item_kind = IT_NONE; G.item = kind; G.screen = SC_ITEM; G.endt = 0; }   /* sigil */
             return;
         }

@@ -16,25 +16,37 @@ permanent upgrades.
 | L | Super dash: hold on ground or wall, release. Jump cancels |
 | Start | Pause |
 | Select | Adventure: map. Training room: reset |
-| Up at a bench | Rest: heal, save, set respawn point (enemies return) |
+| Up at a bench | Rest: heal, save, set respawn point, wake the enemies |
 
 - Cast: spirit bolt. Up + cast: scream. Down + cast: dive (invulnerable).
 - Hold attack, release: great slash. Hold Up or Down on release: cyclone.
 - Hold toward a wall to slide, then jump. Spikes can be pogoed.
 
-## Duels and training
-The Boss Hall and training room have every ability unlocked and use no relics
-or upgrades.
+## Colosseum
+Opens in the main menu once you beat the final boss (an already finished save
+has it straight away). It replaces the old Boss Hall. Rematch any of the nine
+bosses as often as you like. You fight with every ability plus your own blade,
+health, soul and relics; press **Triangle** on the boss list to change relics.
+Wins and best time are kept for each boss. Rematches do not change your journey
+and pay no cinders. The training room has every ability but no upgrades.
 
 ## Animation
 Everything is posed in code, with no sprite sheets: run, jump, fall, landing,
 wall slide, scarf, sword arcs, dash afterimages, rest, heal and death; boss
 wind-ups, swings, transitions and deaths; enemies, gates and room fades.
+Resting is its own pose: the hero hops up onto the bench and leans back with
+legs hanging and blade propped beside him, the lamp flares, "RESTING" appears,
+and after a few seconds he dozes off.
 
 ## Adventure
 You start with jumping, attacking, charged attacks and healing. Biomes are
 joined by doors (stand at one and press **Up**). Dying returns you to your last
 bench and leaves half your cinders where you fell; walk back to recover them.
+
+**Enemies stay dead** when you leave a room, and after quitting and reloading.
+They return when you rest at a bench, or when you die (you wake on a bench).
+**Bosses never return** in the journey; the kill and its reward are saved on the
+final blow.
 
 | Biome | Boss | Reward |
 |---|---|---|
@@ -61,16 +73,27 @@ Go back to earlier areas with new abilities for hidden pickups.
 - **Blade:** the smith at the Cold Forge in the Foundry tempers it 4 times
   using star ore and cinders (damage 10 to 22).
 
-## Map
-Minimap at top right. **Select** opens the current biome's map; **L/R** flips
-between explored biomes. It shows bosses, pickups, benches, traders and doors.
+## Rooms and map
+Rooms are one to three screens wide and one to three tall, including L-shapes,
+with their own ceilings, raised ground and filled corners. The minimap and map
+draw each room's real outline, with doorways marked where rooms connect.
+**Select** opens the map: the **D-pad** scrolls, **Square** switches between
+close-up and whole-area views, and **L/R** changes biome. Icons show bosses,
+pickups you have walked past, benches, traders and area doors (labelled with
+where they lead once seen).
+
+## Scenery
+Each biome has layered scrolling backdrops with soft light and fog, and its own
+rock details. Every boss arena has a separate animated backdrop that changes
+in the second phase (stronger light, faster movement or new colours). Soft
+light comes from per-corner colour blending, with dithering on the PSP.
 
 ## Bosses
 Each gains attacks or gets faster at half health and can be staggered.
 Attack types include leap slams, charges, aimed volleys, lobbed shots, rings,
 falling debris, floor eruptions, high and low beams (jump the low ones, stay
 down for high ones), returning blades, burrowing, teleport strikes, breath
-attacks and summoned helpers. The **Boss Hall** lets you fight any of them.
+attacks and summoned helpers.
 
 ## Enemies
 Four species per biome, built from 13 behaviours: patrollers, chargers,
@@ -78,8 +101,9 @@ hoppers, flyers, divers, shooters, lobbers, ring casters, bombers, shield
 guards (get behind, pogo or cast), bursters, blinkers and ground erupters.
 
 ## Get EBOOT.PBP
-**GitHub (nothing to install):** create a repository and upload these files,
-keeping the folders. `.github` is a hidden folder; if your upload skips it, use
+**GitHub (nothing to install):** create a repository (or replace every file in
+your existing one) and upload these files, keeping the folders. Include
+`ICON0.PNG` and `PIC1.PNG`, the PSP menu cover art. `.github` is a hidden folder; if your upload skips it, use
 *Add file > Create new file*, name it `.github/workflows/build.yml` and paste
 the contents in. Open the *Actions* tab, wait for the build, download the
 `AshenVow` artifact and unzip it.
@@ -89,10 +113,15 @@ the contents in. Open the *Actions* tab, wait for the build, download the
 ## Install
 Needs custom firmware (for example ARK-4). Copy `EBOOT.PBP` to
 `PSP/GAME/AshenVow/` on the Memory Stick, then start it from Game > Memory Stick.
-Best times and controls are saved beside it.
+The save file sits beside it, so **replace only EBOOT.PBP** to keep your
+progress. A save from the previous version is converted automatically: bosses,
+abilities, pickups, upgrades and visited rooms carry over. Rooms have new
+shapes, so any cinders you had dropped are returned to you. Back up the folder
+first; once converted, the old version cannot read the save.
 
 ## Performance design
-- No textures, image files or game-side `malloc`; shapes are drawn by the GPU.
+- No in-game textures or image files and no game-side `malloc`; shapes are drawn
+  by the GPU. (The two cover PNGs are only used by the PSP menu.)
 - 16-bit framebuffers in video memory, no depth buffer.
 - Triangles are batched (up to 512 per draw call); 512 KB static display list.
 - Only the current room's collision boxes and enemies are live, so frame cost
@@ -107,6 +136,8 @@ Movement and combat constants are at the top of `src/game.h`.
 
 ## Editing
 - Rooms and biomes: `tools/gen_world.py`, then `python3 tools/gen_world.py`.
+- Backdrops and rock: `src/scenery.c`.
+- Cover art: `python3 tools/make_cover.py` (needs Pillow).
 - Enemies: the table at the top of `src/foes.c`.
 - Bosses: move lists at the top of `src/boss2.c`.
 - Relics and prices: `src/relics.c`.
@@ -114,10 +145,10 @@ Movement and combat constants are at the top of `src/game.h`.
 ## Tests (on a PC)
     sh tests/run.sh
 
-Takes about 10 minutes, mostly the playthrough: a route solver starts with no
+Takes 10 minutes or more, mostly the playthrough: a route solver starts with no
 abilities and moves only along routes it can complete with real button inputs.
 Set `NOROUTES=1` to skip it. Skilled players can pogo off spikes to cross some
 gaps early; the playthrough never needs that.
 
 ## Not included yet
-Sound and music. Saves from earlier versions are not carried over.
+Sound and music.

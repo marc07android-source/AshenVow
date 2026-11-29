@@ -66,10 +66,6 @@ static void gu_init(void) {
     sceGuEnable(GU_BLEND);
     sceGuBlendFunc(GU_ADD, GU_SRC_ALPHA, GU_ONE_MINUS_SRC_ALPHA, 0, 0);
     sceGuShadeModel(GU_SMOOTH);           /* gradients and soft light */
-    static const ScePspIMatrix4 dither = {  /* hides banding in 16-bit colour */
-        { -4, 0, -3, 1 }, { 2, -2, 3, -1 }, { -3, 1, -4, 0 }, { 3, -1, 2, -2 } };
-    sceGuSetDither(&dither);
-    sceGuEnable(GU_DITHER);
     sceGuFinish();
     sceGuSync(0, 0);
     sceDisplayWaitVblankStart();
@@ -129,7 +125,11 @@ int main(void) {
 
         sceGuStart(GU_DIRECT, dlist);
         total_vtx = 0; batch = 0; nvtx = 0;
-        game_draw();                      /* first thing drawn covers the screen */
+        /* start from a clean frame: nothing from an earlier one can show
+           through, even if some later triangle fails to cover its spot */
+        sceGuClearColor(0xff000000);
+        sceGuClear(GU_COLOR_BUFFER_BIT | GU_FAST_CLEAR_BIT);
+        game_draw();
         flush();
         sceGuFinish();
         sceGuSync(0, 0);

@@ -13,16 +13,46 @@ void tri3(float x0, float y0, uint32_t c0, float x1, float y1, uint32_t c1, floa
 void tri(float x0, float y0, float x1, float y1, float x2, float y2, uint32_t c) {
     tri3(x0, y0, c, x1, y1, c, x2, y2, c);
 }
-void vgrad(float x, float y, float w, float h, uint32_t a, uint32_t b) {
-    tri3(x, y, a, x+w, y, a, x+w, y+h, b); tri3(x, y, a, x+w, y+h, b, x, y+h, b);
+/* colour k/256 of the way from a to b, alpha included */
+static uint32_t blend_c(uint32_t a, uint32_t b, int k) {
+    uint32_t rb = (((a & 0x00ff00ffu) * (uint32_t)(256 - k) + (b & 0x00ff00ffu) * (uint32_t)k) >> 8) & 0x00ff00ffu;
+    uint32_t ag = (((a >> 8) & 0x00ff00ffu) * (uint32_t)(256 - k) + ((b >> 8) & 0x00ff00ffu) * (uint32_t)k) & 0xff00ff00u;
+    return rb | ag;
 }
-void hgrad(float x, float y, float w, float h, uint32_t a, uint32_t b) {
-    tri3(x, y, a, x+w, y, b, x+w, y+h, b); tri3(x, y, a, x+w, y+h, b, x, y+h, a);
+/* Every upright rectangle goes through here. It is trimmed to the screen and
+   cut into tiles of at most TILE pixels, so the graphics chip never gets a big
+   or far off-screen triangle from a panel, a wall or the sky. */
+#define TILE 64
+static void panel(float x, float y, float w, float h, uint32_t a, uint32_t b, int across) {
+    if (w <= 0 || h <= 0) return;
+    float x0 = x, x1 = x + w, y0 = y, y1 = y + h;
+    if (x0 < -ox) x0 = (float)-ox;
+    if (y0 < -oy) y0 = (float)-oy;
+    if (x1 > SCREEN_W - ox) x1 = (float)(SCREEN_W - ox);
+    if (y1 > SCREEN_H - oy) y1 = (float)(SCREEN_H - oy);
+    for (float ty = y0; ty < y1; ty += TILE) {
+        float by = ty + TILE < y1 ? ty + TILE : y1;
+        for (float lx = x0; lx < x1; lx += TILE) {
+            float rx = lx + TILE < x1 ? lx + TILE : x1;
+            uint32_t tl = a, tr = a, bl = a, br = a;
+            if (a != b) {                       /* shade by place in the whole rectangle */
+                if (across) { tl = bl = blend_c(a, b, (int)((lx - x) * 256 / w)); tr = br = blend_c(a, b, (int)((rx - x) * 256 / w)); }
+                else { tl = tr = blend_c(a, b, (int)((ty - y) * 256 / h)); bl = br = blend_c(a, b, (int)((by - y) * 256 / h)); }
+            }
+            tri3(lx, ty, tl, rx, ty, tr, rx, by, br); tri3(lx, ty, tl, rx, by, br, lx, by, bl);
+        }
+    }
 }
+void vgrad(float x, float y, float w, float h, uint32_t a, uint32_t b) { panel(x, y, w, h, a, b, 0); }
+void hgrad(float x, float y, float w, float h, uint32_t a, uint32_t b) { panel(x, y, w, h, a, b, 1); }
 void quad(float x0,float y0,float x1,float y1,float x2,float y2,float x3,float y3,uint32_t c) {
     tri(x0,y0,x1,y1,x2,y2,c); tri(x0,y0,x2,y2,x3,y3,c);
 }
-void rect(float x, float y, float w, float h, uint32_t c) { quad(x,y, x+w,y, x+w,y+h, x,y+h, c); }
+void rect(float x, float y, float w, float h, uint32_t c) {
+    if (w < 0) { x += w; w = -w; }
+    if (h < 0) { y += h; h = -h; }
+    vgrad(x, y, w, h, c, c);
+}
 
 /* 12-step unit circle from a table: no trig calls for round shapes */
 const float CS[13] = { 1,.866f,.5f,0,-.5f,-.866f,-1,-.866f,-.5f,0,.5f,.866f,1 };
@@ -118,7 +148,7 @@ static const char *BOSS_NAME[] = {
 static void prompt(float x, float y, const char *s) {
     int n = 0; while (s[n]) n++;
     rect(x - n * 3 - 3, y - 3, n * 6 + 5, 13, RGBA(0,0,0,170));
-    text((int)x - n * 3 + ox, (int)y + oy, 1, RGB(240,236,228), s);
+    text((int)x - n * 3, (int)y, 1, RGB(240,236,228), s);
 }
 static int near_x(float x) { return G.screen == SC_PLAY && G.p.state != PS_SIT && fabsf(G.p.x - x) < 20 && G.p.y > G.room_h - 48; }
 
@@ -177,7 +207,7 @@ static void draw_props(void) {
             if ((G.frame % 90) >= 20 && (G.frame % 90) < 26) ellipse(x + f * 22, y - 13, 5, 4, RGBA(255,200,90,200));
         } else {                                         /* the pedlar under a huge pack */
             ellipse(x - f * 10, y - 22 + br, 13, 17, RGB(112,92,62));
-            rect(x - f * 22, y - 30 + br, 20, 3, RGB(190,160,100));
+            rect(x - f * 10 - 10, y - 30 + br, 20, 3, RGB(190,160,100));
             tri(x - 11, y, x + f * 3, y - 24 + br, x + 11, y, RGB(70,100,92));
             ellipse(x + f * 6, y - 22 + br, 7, 7, RGB(200,184,160));
             tri(x + f * 6 - 10, y - 26 + br, x + f * 6, y - 36 + br, x + f * 6 + 10, y - 26 + br, RGB(70,100,92));
@@ -533,7 +563,7 @@ static void draw_hud(void) {
     if (G.adventure) {                                  /* minimap, centred on this room */
         const Room *r = &ROOMS[G.room];
         Clip k = { 368, 9, 471, 67 };
-        rect(366, 7, 107, 62, RGBA(200,206,230,90)); rect(367, 8, 105, 60, RGBA(6,8,14,215));
+        rect(366, 7, 107, 62, RGBA(200,206,230,90)); rect(367, 8, 105, 60, RGB(10,12,20));
         map_rooms(r->biome, (float)(int)(420 - (r->gx + p->x / CELL_W) * 56), (float)(int)(38 - (r->gy + (p->y - 10) / CELL_H) * 26), 56, 26, &k, 0);
         char cs[16]; *put_int(cs, G.save.cinders, 1) = 0;
         ellipse(52, 45, 3, 4, RGB(255,170,60)); text(60, 42, 1, RGB(255,214,150), cs);

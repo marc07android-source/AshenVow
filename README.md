@@ -86,7 +86,7 @@ where they lead once seen).
 Each biome has layered scrolling backdrops with soft light and fog, and its own
 rock details. Every boss arena has a separate animated backdrop that changes
 in the second phase (stronger light, faster movement or new colours). Soft
-light comes from per-corner colour blending, with dithering on the PSP.
+light comes from per-corner colour blending.
 
 ## Bosses
 Each gains attacks or gets faster at half health and can be staggered.

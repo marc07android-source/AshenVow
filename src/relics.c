@@ -25,6 +25,14 @@ const Relic RELICS[RELIC_COUNT] = {
  { "MOTH DUST",       "STAY PROTECTED LONGER AFTER A HIT.", 2 },
  { "WISP COMPANION",  "A WISP FIRES AT NEARBY ENEMIES.", 2 },
  { "TWIN EMBER",      "SPIRIT CASTS SEND A SECOND BOLT.", 3 },
+ { "KEEN EDGE",       "EVERY THIRD HIT IN A ROW STRIKES TWICE AS HARD.", 3 },
+ { "STONE HEART",     "SHRUGS OFF ONE HIT. RECOVERS IN 25 SECONDS.", 3 },
+ { "SOUL LEECH",      "EVERY CREATURE YOU FELL GIVES SOUL.", 2 },
+ { "SWIFT SOLE",      "RUN FASTER.", 1 },
+ { "THIRD WING",      "WITH MOTH WINGS, JUMP ONCE MORE IN THE AIR.", 2 },
+ { "TWIN CLOAK",      "THE DUSK CLOAK RECOVERS TWICE AS FAST.", 2 },
+ { "SEEKER LAMP",     "HIDDEN WAYS AND WEAK WALLS GLIMMER.", 1 },
+ { "WARD SIGIL",      "HEAVY BLOWS TAKE ONLY ONE HEALTH.", 3 },
 };
 
 /* the merchant's stock: kind, argument, price */
@@ -32,10 +40,13 @@ static const struct { int kind, arg, price; } SHOP[] = {
     { IT_RELIC, RL_MAGNET, 80 }, { IT_RELIC, RL_GLEANER, 150 }, { IT_RELIC, RL_RESOLVE, 220 },
     { IT_SHARD, 0, 300 }, { IT_RELIC, RL_ANVIL, 250 }, { IT_RELIC, RL_MOTH, 400 },
     { IT_RELIC, RL_TWIN, 900 }, { IT_SHARD, 0, 600 }, { IT_ORE, 0, 500 },
+    /* added with Act II; bought-bits are saved by position, so only append */
+    { IT_RELIC, RL_SEEKER, 350 }, { IT_RELIC, RL_SWIFT, 700 }, { IT_SHARD, 0, 900 },
+    { IT_ORE, 0, 900 }, { IT_SHARD, 0, 1400 }, { IT_ORE, 0, 1500 },
 };
 #define SHOP_N ((int)(sizeof SHOP / sizeof SHOP[0]))
-static const int TEMPER_ORE[4]  = { 1, 1, 2, 3 };
-static const int TEMPER_COST[4] = { 80, 200, 400, 650 };
+static const int TEMPER_ORE[TEMPER_MAX]  = { 1, 1, 2, 3, 3, 3, 4 };
+static const int TEMPER_COST[TEMPER_MAX] = { 80, 200, 400, 650, 900, 1200, 1600 };
 
 #define OWN (G.adventure || G.hero)  /* the journey's upgrades count here and in the Colosseum */
 int has(int r) { return OWN && ((G.save.equip >> r) & 1); }
@@ -56,9 +67,10 @@ int stat_soulcost(void) { return has(RL_FRUGAL) ? 24 : SOUL_COST; }
 int stat_soulgain(void) { return has(RL_DEEPLAMP) ? SOUL_GAIN + 6 : SOUL_GAIN; }
 int stat_spell(int base) {
     if (has(RL_BRIGHT)) base = base * 7 / 5;
-    if (OWN) base += base * G.save.temper / 10;      /* spells keep pace a little */
+    if (OWN) base += base * G.save.temper / 8;       /* spells keep pace */
     return base;
 }
+int stat_airjumps(int abil) { return (abil & AB_DJUMP) ? (has(RL_WING) ? 2 : 1) : 0; }
 void stats_apply(void) {
     P.maxhp = stat_maxhp(); P.maxsoul = stat_maxsoul();
     if (P.hp > P.maxhp) P.hp = P.maxhp;
@@ -105,9 +117,10 @@ static void leave(void) {
 
 void relics_update(void) {
     if (G.msg_t) G.msg_t--;
-    if (G.pressed & BT_UP)    G.menu = (G.menu + RELIC_COUNT - 2) % RELIC_COUNT;
-    if (G.pressed & BT_DOWN)  G.menu = (G.menu + 2) % RELIC_COUNT;
-    if (G.pressed & (BT_LEFT | BT_RIGHT)) G.menu ^= 1;
+    if (G.pressed & BT_UP)    G.menu = (G.menu + RELIC_COUNT - 3) % RELIC_COUNT;
+    if (G.pressed & BT_DOWN)  G.menu = (G.menu + 3) % RELIC_COUNT;
+    if (G.pressed & BT_LEFT)  G.menu = (G.menu + RELIC_COUNT - 1) % RELIC_COUNT;
+    if (G.pressed & BT_RIGHT) G.menu = (G.menu + 1) % RELIC_COUNT;
     if (G.pressed & BT_CROSS) {
         int r = G.menu;
         if (!((G.save.owned >> r) & 1)) say("YOU HAVE NOT FOUND THIS ONE");
@@ -133,7 +146,7 @@ void shop_update(void) {
     if (!(G.pressed & BT_CROSS)) return;
     if (smith) {
         int lv = G.save.temper;
-        if (lv >= 4) say("THE BLADE CAN TAKE NO MORE");
+        if (lv >= TEMPER_MAX) say("THE BLADE CAN TAKE NO MORE");
         else if (G.save.ore < TEMPER_ORE[lv]) say("YOU NEED MORE ORE");
         else if (G.save.cinders < TEMPER_COST[lv]) say("YOU NEED MORE CINDERS");
         else {
@@ -180,13 +193,13 @@ void draw_relics_screen(void) {
     text(24, 28, 1, RGB(170,176,196), "WICKS");
     wick_bar(62, 27);
     for (int i = 0; i < RELIC_COUNT; i++) {
-        int x = 22 + (i % 2) * 232, y = 46 + (i / 2) * 18;
+        int x = 12 + (i % 3) * 156, y = 46 + (i / 3) * 18;
         int own = (G.save.owned >> i) & 1, on = (G.save.equip >> i) & 1;
-        if (i == G.menu) rect((float)x - 5, (float)y - 4, 222, 15, RGB(48,52,78));
+        if (i == G.menu) rect((float)x - 5, (float)y - 4, 153, 15, RGB(48,52,78));
         if (on) rect((float)x, (float)y, 7, 7, RGB(255,190,90));
         else rect((float)x + 2, (float)y + 2, 3, 3, RGB(90,94,116));
         text(x + 13, y, 1, on ? RGB(255,214,150) : own ? RGB(220,224,236) : RGB(92,96,116), own ? RELICS[i].name : "- - -");
-        if (own) for (int k = 0; k < RELICS[i].cost; k++) rect((float)(x + 186 + k * 8), (float)y + 1, 5, 5, RGB(190,150,100));
+        if (own) for (int k = 0; k < RELICS[i].cost; k++) rect((float)(x + 124 + k * 7), (float)y + 1, 5, 5, RGB(190,150,100));
     }
     if ((G.save.owned >> G.menu) & 1) ctext(220, 1, RGB(236,236,244), RELICS[G.menu].line);
     if (G.msg_t) ctext(235, 1, RGB(236,120,96), G.msg);
@@ -206,7 +219,7 @@ void draw_shop_screen(void) {
         ctext(60, 2, RGB(220,224,236), s);
         o = cat(s, "STAR ORE HELD "); *put_int(o, G.save.ore, 1) = 0;
         ctext(86, 1, RGB(180,200,255), s);
-        if (lv < 4) {
+        if (lv < TEMPER_MAX) {
             o = cat(s, "NEXT: DAMAGE "); o = put_int(o, 13 + 3 * lv, 1); *o = 0;
             ctext(120, 2, RGB(255,214,140), s);
             o = cat(s, "COST: "); o = put_int(o, TEMPER_ORE[lv], 1); o = cat(o, " ORE  "); o = put_int(o, TEMPER_COST[lv], 1); cat(o, " CINDERS");
@@ -215,8 +228,11 @@ void draw_shop_screen(void) {
         } else ctext(130, 2, RGB(255,214,140), "FULLY TEMPERED");
     } else {
         text(24, 8, 2, RGB(244,238,226), "THE PEDLAR");
-        for (int i = 0; i < SHOP_N; i++) {
-            int y = 40 + i * 18, gone = shop_sold(i);
+        int top = G.menu < 4 ? 0 : G.menu > SHOP_N - 6 ? SHOP_N - 9 : G.menu - 4;
+        if (top > 0) text(240, 29, 1, RGB(160,140,150), "-");
+        if (top + 9 < SHOP_N) text(240, 198, 1, RGB(160,140,150), "+");
+        for (int i = top; i < top + 9 && i < SHOP_N; i++) {
+            int y = 40 + (i - top) * 18, gone = shop_sold(i);
             if (i == G.menu) rect(20, (float)y - 4, 440, 15, RGB(60,46,52));
             text(30, y, 1, gone ? RGB(100,92,100) : RGB(232,226,230), item_name(SHOP[i].kind, SHOP[i].arg));
             if (gone) text(400, y, 1, RGB(100,92,100), "SOLD");

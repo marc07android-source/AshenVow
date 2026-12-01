@@ -143,7 +143,9 @@ static void time_str(char *o, int f) {
 
 static const char *BOSS_NAME[] = {
     "THE RUST WARDEN", "THE GREAT BELLOWS", "VESPER, THREAD DUELIST", "MOTHER BRINE", "THE BLOOM MATRON",
-    "RIMEHEART", "THE GRAVEWRIGHT", "THE PALE CANTOR", "THE FIRST EMBER", "TRAINING ROOM" };
+    "RIMEHEART", "THE GRAVEWRIGHT", "THE PALE CANTOR", "THE FIRST EMBER",
+    "THE INDEX", "THE GALE ROC", "THE ORRERY", "THE SALT KING", "THE GLASS TWINS", "THE UNDERVOW",
+    "THE MARGIN SCRIBE", "THE ROOK TYRANT", "TRAINING ROOM" };
 
 static void prompt(float x, float y, const char *s) {
     int n = 0; while (s[n]) n++;
@@ -158,7 +160,7 @@ static void draw_props(void) {
     float floor_y = (float)(G.room_h - 40);
     if (r->gate_to >= 0) {                               /* a doorway to another area */
         float x = (float)r->gate_x, y = floor_y;
-        int to = ROOMS[r->gate_to].biome, open = gate_open(r->gate_lock);
+        int to = ROOMS[r->gate_to].biome, open = gate_usable(r);
         const Theme *t = &THEME[to];
         rect(x - 22, y - 46, 44, 46, RGB(60,60,72)); ellipse(x, y - 46, 22, 18, RGB(60,60,72));
         if (open) glow(x, y - 24, 52, 46, fade_to(t->edge, 80));
@@ -247,8 +249,10 @@ static void draw_hazards(void) {
         if (z->type == HZ_ORB) { ellipse(x - z->vx * 3, y - z->vy * 3, 3, 3, RGBA(196,110,255,90)); }
         int live = z->t >= z->warn;
         /* bright colour and soft glow for this biome's attacks */
-        static const uint32_t HOT[9] = { RGB(255,150,60), RGB(255,120,30), RGB(255,110,150), RGB(90,220,200),
-            RGB(200,236,90), RGB(160,220,255), RGB(150,230,130), RGB(206,150,255), RGB(255,196,70) };
+        static const uint32_t HOT[ST_COUNT] = {
+            RGB(255,150,60), RGB(255,120,30), RGB(255,110,150), RGB(90,220,200),
+            RGB(200,236,90), RGB(160,220,255), RGB(150,230,130), RGB(206,150,255), RGB(255,196,70),
+            RGB(110,150,255), RGB(170,244,226), RGB(255,206,90), RGB(255,168,148), RGB(176,244,255), RGB(178,96,255) };
         uint32_t hot = HOT[z->style], soft = (hot & 0x00ffffffu) | 0x78000000u, pale = RGB(255,250,228);
         if (z->type == HZ_BOLT || z->type == HZ_LOB) glow(x, y, z->w * 1.5f, z->w * 1.5f, fade_to(hot, 90));
         else if (z->type == HZ_ORB) glow(x, y, 16, 16, RGBA(196,110,255,100));
@@ -285,6 +289,19 @@ static void draw_hazards(void) {
             tri(x-9, FLOOR_Y, x+(z->vx>0?5:-5), FLOOR_Y - z->h, x+9, FLOOR_Y, RGB(255,150,50));
             tri(x-4, FLOOR_Y, x, FLOOR_Y - z->h*0.5f, x+4, FLOOR_Y, RGB(255,232,160)); break;
         case HZ_ORB: ellipse(x, y, 7, 7, RGBA(196,110,255,150)); ellipse(x, y, 4, 4, RGB(255,232,255)); break;
+        case HZ_SEEK: {                              /* a hunting mote with a tail */
+            tri(x - z->vx * 7, y - z->vy * 7, x + z->vy * 2, y - z->vx * 2, x - z->vy * 2, y + z->vx * 2, soft);
+            ellipse(x, y, 6 + wave(z->t * 5), 6 + wave(z->t * 5), live ? hot : soft);
+            ellipse(x, y, 2.5f, 2.5f, RGB(20,14,26));
+        } break;
+        case HZ_BLADE: {
+            int a = (z->t * 7) & 63;
+            for (int j = 0; j < 3; j++) {
+                int q = (a + j * 21) & 63, q2 = (q + 8) & 63;
+                tri(x, y, x + wave(q + 16) * 12, y + wave(q) * 12, x + wave(q2 + 16) * 6, y + wave(q2) * 6, j ? hot : pale);
+            }
+            ellipse(x, y, 3, 3, pale);
+        } break;
         case HZ_NEEDLE:
             quad(x-17,y, x,y-3, x+17,y, x,y+3, RGB(235,240,250));
             rect(G.b.x < x ? G.b.x : x, y, fabsf(x - G.b.x), 1, RGBA(255,90,120,120)); break;
@@ -491,6 +508,17 @@ static void draw_map_screen(void) {
     text(448, 12, 1, RGB(170,176,200), "R >");
     char s[48], *o = put_int(s, seen, 1); *o++ = '/'; o = put_int(o, total, 1); const char *a = " ROOMS"; while (*a) *o++ = *a++; *o = 0;
     text(14, 27, 1, RGB(170,176,196), s);
+    {   /* how many hidden places this area still keeps */
+        int found = 0, all = 0;
+        for (int i = 0; i < ROOM_COUNT; i++) {
+            if (ROOMS[i].biome != b) continue;
+            for (int j = 0; j < ROOMS[i].nsec; j++) { all++; found += secret_open(ROOMS[i].sec[j].id); }
+        }
+        if (all) {
+            o = put_int(s, found, 1); *o++ = '/'; o = put_int(o, all, 1); a = " SECRETS"; while (*a) *o++ = *a++; *o = 0;
+            text(466 - textw(s, 1), 27, 1, RGB(170,220,200), s);
+        }
+    }
     quad(30, 236, 35, 231, 40, 236, 35, 241, RGB(244,80,68));      text(44, 233, 1, RGB(170,176,196), "BOSS");
     quad(88, 236, 92, 232, 96, 236, 92, 240, RGB(255,214,110));    text(100, 233, 1, RGB(170,176,196), "ITEM");
     rect(142, 234, 10, 2, RGB(255,255,255)); rect(142, 236, 2, 3, RGB(255,255,255)); rect(150, 236, 2, 3, RGB(255,255,255)); text(156, 233, 1, RGB(170,176,196), "BENCH");
@@ -502,6 +530,15 @@ static void draw_map_screen(void) {
 }
 
 static void draw_item_screen(void) {
+    if (G.item_kind == IT_NONE && (G.item == BOSS_SALTKING || G.item == BOSS_TWINS)) {
+        ctext(70, 1, RGB(170,176,196), "BOSS DEFEATED");
+        ctext(90, 3, RGB(200,244,255), "DEEP SEAL CLAIMED");
+        char s[48], *o = put_int(s, seal_count(), 1); const char *a = " OF 2 SEALS"; while (*a) *o++ = *a++; *o = 0;
+        ctext(134, 2, RGB(236,236,244), s);
+        ctext(164, 1, RGB(190,196,216), "THE SEALED WELL IN THE MIRROR GARDENS NEEDS BOTH.");
+        if (G.endt >= 45) ctext(212, 1, RGB(150,154,170), "CROSS: CONTINUE");
+        return;
+    }
     if (G.item_kind == IT_NONE) {                       /* a sigil from a late boss */
         ctext(70, 1, RGB(170,176,196), "BOSS DEFEATED");
         ctext(90, 3, RGB(200,230,255), "SIGIL CLAIMED");
@@ -525,6 +562,9 @@ static void draw_item_screen(void) {
     case AB_DJUMP: line1 = "PRESS JUMP AGAIN IN THE AIR."; act = AC_JUMP; break;
     case AB_SHADE: line1 = "WHEN THE PURPLE BAR IS FULL, YOUR DASH"; line2 = "PASSES THROUGH ENEMIES AND ATTACKS."; break;
     case AB_SUPER: line1 = "HOLD ON THE GROUND OR A WALL, THEN RELEASE."; line2 = "JUMP TO STOP."; act = AC_SUPER; break;
+    case AB_GLIDE: line1 = "WITH NO JUMPS LEFT, HOLD JUMP TO GLIDE."; line2 = "RISING AIR WILL CARRY YOU UP."; act = AC_JUMP; break;
+    case AB_HOOK:  line1 = "DASH NEAR A HANGING LANTERN TO PULL YOURSELF TO IT."; line2 = "IT GLOWS BLUE WHEN IN REACH."; act = AC_DASH; break;
+    case AB_QUAKE: line1 = "IN THE AIR, HOLD DOWN AND CAST TO DROP. IT IS FREE."; line2 = "IT BREAKS CRACKED FLOORS."; act = AC_CAST; break;
     }
     ctext(70, 1, RGB(170,176,196), "NEW ABILITY");
     ctext(88, 3, RGB(255,214,140), ability_name(G.item));
@@ -644,20 +684,31 @@ void game_draw(void) {
         rect(40, 8, 400, 255, RGBA(8,6,10,185)); rect(40, 8, 400, 2, RGB(255,194,100)); rect(40, 261, 400, 2, RGB(255,194,100));
         ctext(17, 3, RGB(255,214,140), "THE COLOSSEUM");
         text(342, 44, 1, RGB(150,146,160), "WINS"); text(386, 44, 1, RGB(150,146,160), "BEST");
-        for (int i = 0; i <= BOSS_COUNT; i++) {
-            const char *n = i < BOSS_COUNT ? BOSS_NAME[i] : "BACK";
-            int y = 56 + i * 17;
+        int rows = 10, first = G.menu - rows / 2;
+        if (first > BOSS_COUNT + 1 - rows) first = BOSS_COUNT + 1 - rows;
+        if (first < 0) first = 0;
+        if (first > 0) tri(236, 52, 240, 46, 244, 52, RGB(255,214,140));
+        if (first + rows < BOSS_COUNT + 1) tri(236, 224, 244, 224, 240, 230, RGB(255,214,140));
+        int beaten = 0;
+        for (int i = 0; i < BOSS_COUNT; i++) beaten += (G.save.bosses >> i) & 1;
+        { char t[24], *o = put_int(t, beaten, 1); const char *a = " UNLOCKED"; while (*a) *o++ = *a++; *o = 0; text(54, 44, 1, RGB(150,146,160), t); }
+        for (int i = first; i < first + rows && i <= BOSS_COUNT; i++) {
+            int open = i >= BOSS_COUNT || ((G.save.bosses >> i) & 1);
+            const char *n = i >= BOSS_COUNT ? "BACK" : open ? BOSS_NAME[i] : "---";
+            int y = 57 + (i - first) * 17;
             uint32_t c = i == G.menu ? RGB(255,214,140) : RGB(190,188,200);
             if (i == G.menu) { hgrad(46, (float)y - 3, 388, 16, RGBA(255,150,60,120), RGBA(255,150,60,10)); text(52, y + 1, 1, c, ">"); }
-            text(66, y + 1, 1, c, n);
-            if (i < BOSS_COUNT) {
+            text(66, y + 1, 1, open ? c : RGB(100,96,110), n);
+            if (!open) text(96, y + 1, 1, RGB(100,96,110), "NOT YET DEFEATED");
+            if (i < BOSS_COUNT && open) {
                 char t[16]; *put_int(t, G.save.wins[i], 1) = 0; text(348, y + 1, 1, c, t);
                 if (G.save.best[i]) { time_str(t, G.save.best[i]); text(386, y + 1, 1, c, t); }
                 else text(386, y + 1, 1, RGB(100,96,110), "-:--");
-                quad(330, y + 4, 334, y, 338, y + 4, 334, y + 8, G.save.wins[i] ? THEME[i].edge : RGB(70,66,80));
+                quad(330, y + 4, 334, y, 338, y + 4, 334, y + 8, G.save.wins[i] ? THEME[boss_biome(i)].edge : RGB(70,66,80));
             }
         }
-        ctext(232, 1, RGB(170,166,182), "YOU FIGHT WITH YOUR OWN BLADE, HEALTH AND RELICS.");
+        if (G.msg_t) ctext(236, 1, RGB(255,150,110), G.msg);
+        else ctext(236, 1, RGB(170,166,182), "YOU FIGHT WITH YOUR OWN BLADE, HEALTH AND RELICS.");
         ctext(250, 1, RGB(255,214,150), "CROSS: FIGHT    TRIANGLE: RELICS    CIRCLE: BACK");
         return;
     }
@@ -669,10 +720,36 @@ void game_draw(void) {
     ox = -(int)G.cam; oy = -(int)G.camy;
     if (G.shake) { ox += (G.frame & 1) ? 2 : -2; oy += (G.frame & 2) ? 1 : -1; }
     draw_terrain();
+    draw_features();
     draw_props();
     draw_foes();
     draw_boss();
+    if (G.p.state == PS_ZIP) {                           /* the hook's line */
+        limb(G.p.x, G.p.y - 14, G.p.hook_x, G.p.hook_y, 1.6f, 1.6f, RGB(190,240,255));
+        ring(G.p.hook_x, G.p.hook_y, 5, 1.5f, RGB(230,252,255));
+    }
+    if (G.p.gliding && G.p.hp > 0) {                     /* the Ash Sail */
+        float x = G.p.x, y = G.p.y - PH - 5, fl = wave(G.frame * 5) * 1.5f;
+        tri(x - 22, y + 3 + fl, x, y - 11, x - 3, y - 1, RGB(226,206,178));
+        tri(x + 22, y + 3 - fl, x, y - 11, x + 3, y - 1, RGB(206,184,160));
+        tri(x - 3, y - 1, x, y - 11, x + 3, y - 1, RGB(240,226,200));
+        limb(x - 20, y + 3 + fl, x - 4, y + 9, 1, 1, RGB(150,124,110));
+        limb(x + 20, y + 3 - fl, x + 4, y + 9, 1, 1, RGB(150,124,110));
+    }
     draw_player();
+    draw_veils();
+    if (G.adventure && has(RL_SEEKER)) {                 /* the relic that notices things */
+        const Room *r = &ROOMS[G.room];
+        for (int i = 0; i < r->nsec; i++) {
+            const Secret *s = &r->sec[i];
+            if (secret_open(s->id)) continue;
+            for (int k = 0; k < 4; k++) {
+                int a = G.frame + k * 16;
+                float px = (s->x0 + s->x1) * 0.5f + wave(a + 16) * 14, py = (s->y0 + s->y1) * 0.5f + wave(a) * 14;
+                rect(px - 2, py, 5, 1, RGBA(180,255,230,210)); rect(px, py - 2, 1, 5, RGBA(180,255,230,210));
+            }
+        }
+    }
     draw_hazards();
     for (int i = 0; i < MAX_PART; i++)
         if (G.part[i].life) rect(G.part[i].x - 1, G.part[i].y - 1, 3, 3, G.part[i].col);
@@ -686,10 +763,11 @@ void game_draw(void) {
         draw_item_screen();
     } else if (G.screen == SC_ENDING) {
         rect(0, 0, SCREEN_W, SCREEN_H, RGBA(6,8,14,225));
-        ctext(64, 3, RGB(255,210,130), "THE VOW IS KEPT");
+        int deep = G.item == BOSS_UNDERVOW;
+        ctext(64, 3, deep ? RGB(200,160,255) : RGB(255,210,130), deep ? "NOTHING LEFT UNSPOKEN" : "THE VOW IS KEPT");
         char t[40] = "JOURNEY TIME "; time_str(t + 13, G.save.play_f); ctext(112, 2, RGB(220,224,236), t);
-        ctext(146, 1, RGB(180,184,200), "THE LAMP BURNS ON.");
-        ctext(168, 2, RGB(255,214,140), "THE COLOSSEUM IS OPEN");
+        ctext(146, 1, RGB(180,184,200), deep ? "EVERY BROKEN OATH IS AT REST. THE JOURNEY IS COMPLETE." : "THE LAMP BURNS ON. BUT SOMETHING STIRS BELOW.");
+        ctext(168, deep ? 2 : 1, RGB(255,214,140), deep ? "THANK YOU FOR PLAYING" : "A SECOND ROAD HAS OPENED IN THE ANTECHAMBER.");
         if (G.endt >= 90) ctext(200, 1, RGB(150,154,170), "CROSS: MAIN MENU");
     } else if (G.screen == SC_PAUSE) {
         rect(0, 0, SCREEN_W, SCREEN_H, RGBA(6,8,14,200));

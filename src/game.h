@@ -47,9 +47,14 @@ enum { AC_JUMP, AC_ATTACK, AC_DASH, AC_FOCUS, AC_CAST, AC_SUPER, AC_COUNT };
 #define SOUL_GAIN     11
 #define HP_MAX        6              /* before heart shards and relics */
 
-enum { PS_NORMAL, PS_DASH, PS_FOCUS, PS_CAST, PS_DIVE, PS_SCREAM, PS_SUPERCHARGE, PS_SUPER, PS_HURT, PS_CYCLONE, PS_SIT, PS_DEAD };
-/* abilities (all unlocked outside Adventure) */
-enum { AB_DASH=1, AB_WALL=2, AB_SPELL=4, AB_DJUMP=8, AB_SHADE=16, AB_SUPER=32, AB_ALL=63 };
+enum { PS_NORMAL, PS_DASH, PS_FOCUS, PS_CAST, PS_DIVE, PS_SCREAM, PS_SUPERCHARGE, PS_SUPER, PS_HURT, PS_CYCLONE, PS_SIT, PS_DEAD, PS_ZIP };
+/* abilities (all unlocked outside Adventure). The last three belong to Act II. */
+enum { AB_DASH=1, AB_WALL=2, AB_SPELL=4, AB_DJUMP=8, AB_SHADE=16, AB_SUPER=32,
+       AB_GLIDE=64, AB_HOOK=128, AB_QUAKE=256, AB_ALL=511 };
+#define AB_ACT1 63
+#define GLIDE_FALL    1.1f
+#define HOOK_RANGE    124.0f
+#define HOOK_SPEED    7.5f
 enum { SL_NONE, SL_SIDE, SL_UP, SL_DOWN, SL_GREAT };
 
 typedef struct {
@@ -64,6 +69,9 @@ typedef struct {
     int hp, soul, abil;
     int maxhp, maxsoul;
     float safe_x, safe_y;            /* where spikes send you back to */
+    float hook_x, hook_y;            /* Lantern Hook target */
+    int gliding, ward_t, combo;      /* Stone Heart recharge, Keen Edge counter */
+    int free_dive;                   /* a Stonebreaker drop: no soul, no shield */
     /* animation only */
     float stride, sc_x[5], sc_y[5], trail_x[4], trail_y[4];
     int trail_a[4], trail_n, land_t, turn_t, last_face;
@@ -77,17 +85,25 @@ typedef struct {
 } Foe;
 
 enum { HZ_NONE, HZ_SHOCK, HZ_ORB, HZ_NEEDLE, HZ_ROCK, HZ_PILLAR, HZ_BURST, HZ_SPIRIT, HZ_DIVEWAVE,
-       HZ_BOLT, HZ_LOB, HZ_BEAM, HZ_BOOMER, HZ_ERUPT, HZ_DRIFT };
+       HZ_BOLT, HZ_LOB, HZ_BEAM, HZ_BOOMER, HZ_ERUPT, HZ_DRIFT,
+       HZ_SEEK, HZ_BLADE };
 /* colour styles, one per biome */
-enum { ST_EMBER, ST_SLAG, ST_THREAD, ST_BRINE, ST_SPORE, ST_FROST, ST_BONE, ST_CHOIR, ST_THRONE };
+enum { ST_EMBER, ST_SLAG, ST_THREAD, ST_BRINE, ST_SPORE, ST_FROST, ST_BONE, ST_CHOIR, ST_THRONE,
+       ST_INK, ST_WIND, ST_BRASS, ST_SALT, ST_MIRROR, ST_VOID, ST_COUNT };
 #define MAX_HAZ 64
-typedef struct { int type, t, warn, life, id, style; float x, y, vx, vy, w, h; } Hazard;
+typedef struct { int type, t, warn, life, id, style, dmg; float x, y, vx, vy, w, h; } Hazard;
 
-/* boss number == number of the biome it guards */
+/* For the first BIOME_COUNT bosses, boss number == number of the biome it
+   guards. The two after those are hidden bosses. */
 enum { BOSS_WARDEN, BOSS_BELLOWS, BOSS_NEEDLE, BOSS_BRINE, BOSS_MATRON, BOSS_RIME, BOSS_GRAVE,
-       BOSS_CANTOR, BOSS_FIRST, BOSS_DUMMY, BOSS_NONE };
-#define BOSS_COUNT 9
-#define BIOME_COUNT 9
+       BOSS_CANTOR, BOSS_FIRST,
+       BOSS_INDEX, BOSS_ROC, BOSS_ORRERY, BOSS_SALTKING, BOSS_TWINS, BOSS_UNDERVOW,
+       BOSS_SCRIBE, BOSS_TYRANT,
+       BOSS_DUMMY, BOSS_NONE };
+#define BOSS_COUNT 17
+#define BIOME_COUNT 15
+#define ACT1_BIOMES 9
+static inline int boss_biome(int k) { return k == BOSS_SCRIBE ? 9 : k == BOSS_TYRANT ? 10 : k; }
 enum { BS_INTRO, BS_IDLE, BS_STAGGER, BS_DEAD,
        BS_LEAP, BS_CHARGE, BS_SMASH, BS_ROAR,          /* warden */
        BS_LUNGE, BS_DIVE, BS_THROW, BS_BURST,          /* needle */
@@ -103,7 +119,8 @@ typedef struct {
 } Boss;
 
 #define MAX_PART 64
-#define SAVE_ROOMS 128
+#define SAVE_ROOMS 320
+#define SAVE_WORDS (SAVE_ROOMS / 32)
 typedef struct { float x, y, vx, vy; int life; uint32_t col; } Part;
 
 enum { SC_TITLE, SC_PLAY, SC_PAUSE, SC_CONTROLS, SC_WIN, SC_LOSE, SC_MAP, SC_ITEM, SC_ENDING,
@@ -113,15 +130,29 @@ typedef struct {
     uint32_t magic; uint8_t bind[AC_COUNT]; uint8_t pad[2]; int best[BOSS_COUNT];
     /* adventure progress */
     int started, abil, bosses, bench_room, play_f, finished;
-    uint32_t visited[4], items[4];            /* one bit per room / per pickup */
+    uint32_t visited[SAVE_WORDS], items[SAVE_WORDS];  /* one bit per room / per pickup */
+    uint32_t secrets[SAVE_WORDS];             /* walls broken and hidden ways found */
     uint32_t owned, equip;                    /* relics */
     int shards, vessels, wicks, ore, temper, cinders, sold;
     int drop_room, drop_x, drop_y, drop_amt;  /* cinders left where you fell */
-    /* added in v4; everything above matches a v3 save file byte for byte */
     uint8_t slain[SAVE_ROOMS];                /* per room: one bit per enemy, until you rest */
     uint16_t wins[BOSS_COUNT];                /* Colosseum victories */
+    int completed;                            /* Act II finished */
 } Save;
+
+/* The layout written by versions 3 and 4. Version 3 stopped before slain[]. */
+typedef struct {
+    uint32_t magic; uint8_t bind[AC_COUNT]; uint8_t pad[2]; int best[9];
+    int started, abil, bosses, bench_room, play_f, finished;
+    uint32_t visited[4], items[4];
+    uint32_t owned, equip;
+    int shards, vessels, wicks, ore, temper, cinders, sold;
+    int drop_room, drop_x, drop_y, drop_amt;
+    uint8_t slain[128];
+    uint16_t wins[9];
+} SaveV4;
 #define SAVE_V3_SIZE 156
+#define SAVE_V4_SIZE ((int)sizeof(SaveV4))
 
 typedef struct {
     int screen, back_screen, menu, mode;      /* mode = BOSS_* */
@@ -164,6 +195,7 @@ void colosseum_start(int boss);
 void player_reset(void);
 void player_update(void);
 void player_hurt(float from_x);
+void player_hit(float from_x, int dmg);
 int  player_invulnerable(void);
 int  player_slash_box(float *x0, float *y0, float *x1, float *y1);
 void boss_reset(int kind);

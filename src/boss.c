@@ -288,5 +288,5 @@ void boss_update(void) {
     if (B.kind != BOSS_DUMMY && B.state != BS_STAGGER && B.state != BS_ROAR && B.state != BS_DEAD &&
         !(B.state == BS_TELEPORT && B.t > 10 && B.t < 34) && !B.hidden &&
         overlap(P.x-PW/2, P.y-PH, P.x+PW/2, P.y, B.x-B.w/2+3, B.y-B.h+4, B.x+B.w/2-3, B.y-2))
-        player_hurt(B.x);
+        player_hit(B.x, boss2_heavy() ? 2 : 1);
 }

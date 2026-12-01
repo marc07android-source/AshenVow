@@ -11,8 +11,12 @@ Game G;
 Solid level[MAX_SOLID];
 Solid spikes[MAX_SPIKE];
 int level_count, spike_count;
+Point lanterns[MAX_LANTERN];
+Solid updrafts[MAX_UPDRAFT];
+int lantern_count, updraft_count;
 
-#define SAVE_MAGIC 0x41563033u   /* "AV03" */
+#define SAVE_MAGIC 0x41563035u   /* "AV05" */
+#define OLD_MAGIC  0x41563033u   /* "AV03", used by versions 3 and 4 */
 
 const char *button_name(int i) {
     static const char *n[] = { "UP","DOWN","LEFT","RIGHT","CROSS","CIRCLE","SQUARE","TRIANGLE","L","R","START","SELECT" };
@@ -35,21 +39,41 @@ int save_valid(const Save *s) {
         seen |= 1u << s->bind[i];
     }
     if (s->bench_room < 0 || s->bench_room >= ROOM_COUNT || (s->abil & ~AB_ALL)) return 0;
-    if (s->temper < 0 || s->temper > 4 || s->wicks < 0 || s->wicks > 8 || s->shards < 0 || s->shards > 24 ||
-        s->vessels < 0 || s->vessels > 6) return 0;
+    if (s->temper < 0 || s->temper > TEMPER_MAX || s->wicks < 0 || s->wicks > 16 || s->shards < 0 || s->shards > 64 ||
+        s->vessels < 0 || s->vessels > 8) return 0;
     return 1;
 }
 
-/* A v3 file is the first SAVE_V3_SIZE bytes of today's layout, so the journey
-   carries over. Rooms changed shape, so cinders dropped on the floor are
-   handed straight back rather than left somewhere that may now be rock. */
+/* Older journeys carry over field by field. Room and pickup numbers of the
+   first nine biomes have not changed. Version 3 also needs its dropped cinders
+   handed back, because rooms changed shape after it. */
+static int upgrade_old(const void *data, int size, Save *s) {
+    SaveV4 o;
+    memset(&o, 0, sizeof o);
+    memcpy(&o, data, (size_t)size);
+    if (o.magic != OLD_MAGIC) return 0;
+    save_defaults(s);
+    memcpy(s->bind, o.bind, sizeof o.bind);
+    memcpy(s->best, o.best, sizeof o.best);
+    s->started = o.started; s->abil = o.abil; s->bosses = o.bosses; s->bench_room = o.bench_room;
+    s->play_f = o.play_f; s->finished = o.finished;
+    memcpy(s->visited, o.visited, sizeof o.visited);
+    memcpy(s->items, o.items, sizeof o.items);
+    s->owned = o.owned; s->equip = o.equip;
+    s->shards = o.shards; s->vessels = o.vessels; s->wicks = o.wicks; s->ore = o.ore;
+    s->temper = o.temper; s->cinders = o.cinders; s->sold = o.sold;
+    s->drop_room = o.drop_room; s->drop_x = o.drop_x; s->drop_y = o.drop_y; s->drop_amt = o.drop_amt;
+    memcpy(s->slain, o.slain, sizeof o.slain);
+    memcpy(s->wins, o.wins, sizeof o.wins);
+    if (size == SAVE_V3_SIZE) { s->cinders += s->drop_amt; s->drop_amt = 0; s->drop_room = -1; }
+    return 1;
+}
+
 int save_load(const void *data, int size) {
     Save s;
-    if (size != (int)sizeof s && size != SAVE_V3_SIZE) return 0;
-    memset(&s, 0, sizeof s);
-    memcpy(&s, data, (size_t)size);
+    if (size == (int)sizeof s) memcpy(&s, data, sizeof s);
+    else if ((size != SAVE_V3_SIZE && size != SAVE_V4_SIZE) || !upgrade_old(data, size, &s)) return 0;
     if (!save_valid(&s)) return 0;
-    if (size == SAVE_V3_SIZE) { s.cinders += s.drop_amt; s.drop_amt = 0; s.drop_room = -1; }
     G.save = s;
     return 1;
 }
@@ -66,7 +90,7 @@ Hazard *hz_spawn(int type, float x, float y, float vx, float vy, float w, float 
     for (int i = 0; i < MAX_HAZ; i++) {
         Hazard *z = &G.hz[i];
         if (z->type != HZ_NONE) continue;
-        z->type = type; z->t = 0; z->warn = warn; z->life = life; z->id = 0; z->style = ST_EMBER;
+        z->type = type; z->t = 0; z->warn = warn; z->life = life; z->id = 0; z->style = ST_EMBER; z->dmg = 1;
         z->x = x; z->y = y; z->vx = vx; z->vy = vy; z->w = w; z->h = h;
         return z;
     }
@@ -116,6 +140,19 @@ static void hazards_update(void) {
             z->x += z->vx; z->y += z->vy + wave(z->t + i * 9) * 0.35f;
             if (z->x < WALL_L || z->x > G.room_w - WALL_L || z->y > G.room_h - 40) { z->type = HZ_NONE; continue; }
             break;
+        case HZ_SEEK:                                /* turns slowly toward you */
+            if (live) {
+                float dx = p->x - z->x, dy = (p->y - 10) - z->y, d = sqrtf(dx*dx + dy*dy) + 0.1f;
+                z->vx = z->vx * 0.965f + dx / d * 0.092f;
+                z->vy = z->vy * 0.965f + dy / d * 0.092f;
+                z->x += z->vx; z->y += z->vy;
+            }
+            break;
+        case HZ_BLADE: {                             /* circles its boss: vx = angle, vy = turn rate */
+            z->vx += z->vy;
+            float r = 22.0f + z->t * 1.15f;
+            z->x = b->x + cosf(z->vx) * r; z->y = b->y - b->h * 0.5f + sinf(z->vx) * r * 0.7f;
+        } break;
         case HZ_BOLT:
         case HZ_ORB:
         case HZ_SHOCK:
@@ -128,33 +165,37 @@ static void hazards_update(void) {
         if (z->type == HZ_NONE || !live) continue;
         float x0 = z->x - z->w/2, x1 = z->x + z->w/2, y0 = z->y - z->h/2, y1 = z->y + z->h/2;
         if (z->type == HZ_SPIRIT || z->type == HZ_DIVEWAVE) {
-            int dmg = z->h < 10 ? 7 : stat_spell(z->type == HZ_SPIRIT ? 22 : 14);   /* thin = wisp */
+            /* thin ones are the wisp relic and the shockwave of a free drop */
+            int dmg = z->h < 10 ? 7 : stat_spell(z->type == HZ_SPIRIT ? 22 : 14);
             if (b->state != BS_DEAD && overlap(x0,y0,x1,y1, b->x-b->w/2, b->y-b->h, b->x+b->w/2, b->y))
                 boss_damage(dmg, 3, z->id, 0);
             foes_hit(x0,y0,x1,y1, dmg, 3, z->id);
             if (z->type == HZ_SPIRIT)                /* spirit erases orbs */
                 for (int j = 0; j < MAX_HAZ; j++)
-                    if ((G.hz[j].type == HZ_ORB || G.hz[j].type == HZ_BOLT || G.hz[j].type == HZ_DRIFT) && overlap(x0,y0,x1,y1, G.hz[j].x-6, G.hz[j].y-6, G.hz[j].x+6, G.hz[j].y+6))
+                    if ((G.hz[j].type == HZ_ORB || G.hz[j].type == HZ_BOLT || G.hz[j].type == HZ_DRIFT || G.hz[j].type == HZ_SEEK) && overlap(x0,y0,x1,y1, G.hz[j].x-6, G.hz[j].y-6, G.hz[j].x+6, G.hz[j].y+6))
                         G.hz[j].type = HZ_NONE;
         } else {
             /* hurt boxes are a little smaller than the art */
             if (overlap(p->x-PW/2+1, p->y-PH+2, p->x+PW/2-1, p->y-1, x0+2, y0+2, x1-2, y1-2))
-                player_hurt(z->x);
+                player_hit(z->x, z->dmg);
         }
     }
 }
 
 static void build_level(int mode) {
-    level_count = 0; spike_count = 0;
+    level_count = 0; spike_count = 0; lantern_count = updraft_count = 0;
     G.room_w = ARENA_W; G.room_h = SCREEN_H;
-    level[level_count++] = (Solid){ -40, FLOOR_Y, ARENA_W + 40, SCREEN_H + 40, 0 };
-    level[level_count++] = (Solid){ -40, -200, WALL_L, FLOOR_Y, 1 };
-    level[level_count++] = (Solid){ WALL_R, -200, ARENA_W + 40, FLOOR_Y, 1 };
+    level[level_count++] = (Solid){ -40, FLOOR_Y, ARENA_W + 40, SCREEN_H + 40, 0, 0 };
+    level[level_count++] = (Solid){ -40, -200, WALL_L, FLOOR_Y, 1, 0 };
+    level[level_count++] = (Solid){ WALL_R, -200, ARENA_W + 40, FLOOR_Y, 1, 0 };
     if (mode == BOSS_DUMMY) {                      /* training room extras */
-        level[level_count++] = (Solid){ 180, 178, 244, 188, 0 };
-        level[level_count++] = (Solid){ 284, 112, 310, 190, 1 };
-        level[level_count++] = (Solid){ 540, 150, 590, 160, 0 };
-        spikes[spike_count++] = (Solid){ 462, FLOOR_Y - 10, 528, FLOOR_Y, 0 };
+        level[level_count++] = (Solid){ 180, 178, 244, 188, 0, 0 };
+        level[level_count++] = (Solid){ 284, 112, 310, 190, 1, 0 };
+        level[level_count++] = (Solid){ 540, 150, 590, 160, 0, 0 };
+        spikes[spike_count++] = (Solid){ 462, FLOOR_Y - 10, 528, FLOOR_Y, 0, 0 };
+        lanterns[lantern_count++] = (Point){ 380, 120 };
+        lanterns[lantern_count++] = (Point){ 450, 62 };
+        updrafts[updraft_count++] = (Solid){ 100, 20, 160, FLOOR_Y, 0, 0 };
     }
 }
 
@@ -316,8 +357,8 @@ void game_update(uint32_t held) {
                 else { G.new_arm = 0; world_start(1); }
             }
             else if (G.menu == 2) {
-                if (G.save.finished) { G.adventure = 0; G.hero = 0; G.screen = SC_HALL; G.menu = 0; G.msg_t = 0; }
-                else { G.msg = "FINISH THE JOURNEY TO OPEN THE COLOSSEUM"; G.msg_t = 150; }
+                if (G.save.bosses) { G.adventure = 0; G.hero = 0; G.screen = SC_HALL; G.menu = 0; G.msg_t = 0; }
+                else { G.msg = "DEFEAT A BOSS ON YOUR JOURNEY TO OPEN IT"; G.msg_t = 150; }
             }
             else if (G.menu == 3) game_start(BOSS_DUMMY);
             else if (G.menu == 4) { G.back_screen = SC_TITLE; G.screen = SC_CONTROLS; G.menu = 0; }
@@ -325,13 +366,15 @@ void game_update(uint32_t held) {
         }
     } break;
     case SC_HALL: {                              /* the Colosseum: rematches, forever */
+        if (G.msg_t) G.msg_t--;
         if (G.pressed & BT_CIRCLE) { G.screen = SC_TITLE; G.menu = 2; break; }
         if (G.pressed & BT_TRIANGLE) {           /* change relics between fights */
             G.back_menu = G.menu; G.adventure = 0; G.hero = 1; G.screen = SC_RELICS; G.menu = 0; G.msg_t = 0;
             break;
         }
         if (menu_nav(BOSS_COUNT + 1)) {
-            if (G.menu < BOSS_COUNT) { G.rng ^= (uint32_t)G.frame * 2654435761u; if (!G.rng) G.rng = 1; colosseum_start(G.menu); }
+            if (G.menu < BOSS_COUNT && !((G.save.bosses >> G.menu) & 1)) { G.msg = "NOT YET DEFEATED ON YOUR JOURNEY"; G.msg_t = 100; }
+            else if (G.menu < BOSS_COUNT) { G.rng ^= (uint32_t)G.frame * 2654435761u; if (!G.rng) G.rng = 1; colosseum_start(G.menu); }
             else { G.screen = SC_TITLE; G.menu = 2; }
         }
     } break;

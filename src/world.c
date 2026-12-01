@@ -16,27 +16,40 @@ const char *ability_name(int bit) {
     case AB_DJUMP: return "MOTH WINGS";
     case AB_SHADE: return "DUSK CLOAK";
     case AB_SUPER: return "COMET HEART";
+    case AB_GLIDE: return "ASH SAIL";
+    case AB_HOOK: return "LANTERN HOOK";
+    case AB_QUAKE: return "STONEBREAKER";
     }
     return "";
 }
 
 int room_visited(int r) { return (G.save.visited[r >> 5] >> (r & 31)) & 1; }
 static void visit(int r) { G.save.visited[r >> 5] |= 1u << (r & 31); }
+int secret_open(int id) { return (G.save.secrets[id >> 5] >> (id & 31)) & 1; }
+static void open_secret(int id) { G.save.secrets[id >> 5] |= 1u << (id & 31); G.save_dirty = 1; }
 static int  item_taken(int i) { return (G.save.items[i >> 5] >> (i & 31)) & 1; }
 int sigil_count(void) {
     return ((G.save.bosses >> BOSS_RIME) & 1) + ((G.save.bosses >> BOSS_GRAVE) & 1) + ((G.save.bosses >> BOSS_CANTOR) & 1);
 }
+int seal_count(void) { return ((G.save.bosses >> BOSS_SALTKING) & 1) + ((G.save.bosses >> BOSS_TWINS) & 1); }
 int gate_open(int lock) {
     switch (lock) {
     case LOCK_DJUMP: return (G.save.abil & AB_DJUMP) != 0;
     case LOCK_SUPER: return (G.save.abil & AB_SUPER) != 0;
     case LOCK_SIGILS: return sigil_count() >= 3;
+    case LOCK_EMBER: return (G.save.bosses >> BOSS_FIRST) & 1;
+    case LOCK_QUAKE: return (G.save.abil & AB_QUAKE) != 0;
+    case LOCK_SEALS: return seal_count() >= 2;
     }
     return 1;
 }
 
+int gate_usable(const Room *r) {
+    return r->gate_lock == LOCK_KNOWN ? room_visited(r->gate_to) : gate_open(r->gate_lock);
+}
+
 static void add(float x0, float y0, float x1, float y1, int grip) {
-    if (level_count < MAX_SOLID) level[level_count++] = (Solid){ x0, y0, x1, y1, grip };
+    if (level_count < MAX_SOLID) level[level_count++] = (Solid){ x0, y0, x1, y1, grip, 0 };
 }
 
 /* the two seal gates live at the end of the list so they can come and go */
@@ -49,8 +62,10 @@ static void set_gates(int closed) {
     if (r->door_r) add(G.room_w - WALL_L, 168, G.room_w + 40, 232, 1);
 }
 
+static int strikes[MAX_SECRET], struck_by[MAX_SECRET];
+
 static void build(const Room *r) {
-    level_count = 0; spike_count = 0;
+    level_count = 0; spike_count = 0; lantern_count = 0; updraft_count = 0;
     float W = (float)(r->gw * CELL_W), H = (float)(r->gh * CELL_H), floor_y = H - 40;
     G.room_w = (int)W; G.room_h = (int)H;
     float from_x = -40;
@@ -59,7 +74,7 @@ static void build(const Room *r) {
         if (x1 <= 0) continue;
         add(from_x, floor_y, x0, H + 40, 0);
         add(x0, H - 10, x1, H + 40, 0);
-        spikes[spike_count++] = (Solid){ x0, H - 20, x1, H - 10, 0 };
+        spikes[spike_count++] = (Solid){ x0, H - 20, x1, H - 10, 0, 0 };
         from_x = x1;
     }
     add(from_x, floor_y, W + 40, H + 40, 0);
@@ -77,7 +92,63 @@ static void build(const Room *r) {
     }
     for (int i = 0; i < r->nplat; i++)
         add(r->plat[i].x0, r->plat[i].y0, r->plat[i].x1, r->plat[i].y1, r->plat[i].grip);
+    for (int i = 0; i < r->nsec; i++) {          /* walls and floors not yet broken */
+        const Secret *s = &r->sec[i];
+        if (s->type == SEC_VEIL || secret_open(s->id) || level_count >= MAX_SOLID) continue;
+        add(s->x0, s->y0, s->x1, s->y1, 0);
+        level[level_count - 1].tag = i + 1;
+    }
+    for (int i = 0; i < r->nanchor && i < MAX_LANTERN; i++)
+        lanterns[lantern_count++] = (Point){ r->anchor[i].x, r->anchor[i].y };
+    for (int i = 0; i < r->nvent && i < MAX_UPDRAFT; i++)
+        updrafts[updraft_count++] = (Solid){ r->vent[i].x0, r->vent[i].y0, r->vent[i].x1, r->vent[i].y1, 0, 0 };
     base_count = level_count;
+}
+
+static void break_secret(int i) {
+    const Room *r = &ROOMS[G.room];
+    const Secret *s = &r->sec[i];
+    open_secret(s->id);
+    for (int k = 0; k < 5; k++)
+        fx_burst(s->x0 + (s->x1 - s->x0) * (k + 0.5f) / 5, (s->y0 + s->y1) * 0.5f, 7, 0xff8090a0u, 3.5f);
+    G.shake = 16; G.hitstop = 6; G.msg = "THE STONE GIVES WAY"; G.msg_t = 100;
+    build(r);
+}
+
+void world_strike(float x0, float y0, float x1, float y1, int slash_id) {
+    const Room *r = &ROOMS[G.room];
+    for (int k = 0; k < level_count; k++) {
+        const Solid *s = &level[k];
+        int i = s->tag - 1;
+        if (i < 0 || r->sec[i].type != SEC_CRACK || struck_by[i] == slash_id) continue;
+        if (!overlap(x0, y0, x1, y1, s->x0, s->y0, s->x1, s->y1)) continue;
+        struck_by[i] = slash_id;
+        fx_burst(clampf((x0 + x1) / 2, s->x0, s->x1), (y0 + y1) / 2, 10, 0xff90a0b0u, 2.8f);
+        G.hitstop = 3; G.shake = 5;
+        if (++strikes[i] >= 3) { break_secret(i); return; }
+    }
+}
+
+int world_dive_break(float x, float y) {
+    const Room *r = &ROOMS[G.room];
+    for (int k = 0; k < level_count; k++) {
+        const Solid *s = &level[k];
+        int i = s->tag - 1;
+        if (i < 0 || r->sec[i].type != SEC_SLAB) continue;
+        if (x + PW / 2 > s->x0 && x - PW / 2 < s->x1 && y > s->y0 - 2 && y < s->y0 + 3) { break_secret(i); return 1; }
+    }
+    return 0;
+}
+
+static void find_veils(const Room *r) {
+    for (int i = 0; i < r->nsec; i++) {
+        const Secret *s = &r->sec[i];
+        if (s->type != SEC_VEIL || secret_open(s->id)) continue;
+        if (overlap(P.x - PW/2, P.y - PH, P.x + PW/2, P.y, s->x0 + 3, s->y0 + 3, s->x1 - 3, s->y1 - 3)) {
+            open_secret(s->id); G.msg = "A HIDDEN WAY"; G.msg_t = 100;
+            fx_burst(P.x, P.y - 12, 24, 0xffd0e8ffu, 2.5f);
+        }
+    }
 }
 
 static void spawn_foes(const Room *r) {
@@ -93,6 +164,7 @@ void world_load(int id) {
     const Room *r = &ROOMS[id];
     int old_biome = ROOMS[G.room].biome;
     G.room = id;
+    memset(strikes, 0, sizeof strikes); memset(struck_by, 0, sizeof struck_by);
     build(r);
     spawn_foes(r);
     memset(G.hz, 0, sizeof G.hz); memset(G.part, 0, sizeof G.part);
@@ -106,8 +178,12 @@ void world_load(int id) {
     if (r->biome != old_biome) G.biome_t = 170;
 }
 
-static const int REWARD[BOSS_COUNT] = { AB_DASH, AB_WALL, AB_DJUMP, AB_SHADE, AB_SUPER, 0, 0, 0, 0 };
-static const int PAY[BOSS_COUNT] = { 120, 180, 240, 300, 360, 420, 420, 420, 0 };
+static const int REWARD[BOSS_COUNT] = { AB_DASH, AB_WALL, AB_DJUMP, AB_SHADE, AB_SUPER, 0, 0, 0, 0,
+                                        AB_GLIDE, AB_HOOK, AB_QUAKE, 0, 0, 0, 0, 0 };
+static const int PAY[BOSS_COUNT] = { 120, 180, 240, 300, 360, 420, 420, 420, 600,
+                                     700, 800, 900, 1000, 1000, 0, 700, 900 };
+/* the hidden bosses guard a relic each */
+static int boss_relic(int kind) { return kind == BOSS_SCRIBE ? RL_EDGE : kind == BOSS_TYRANT ? RL_WING : -1; }
 
 /* Called on the killing blow. Everything is banked at once, so quitting during
    the death animation can neither bring the boss back nor lose its reward. */
@@ -116,7 +192,9 @@ void world_boss_slain(int kind) {
     G.save.bosses |= 1 << kind;
     G.save.cinders += PAY[kind];
     G.save.abil |= REWARD[kind];
+    if (boss_relic(kind) >= 0) G.save.owned |= 1u << boss_relic(kind);
     if (kind == BOSS_FIRST) G.save.finished = 1;
+    if (kind == BOSS_UNDERVOW) G.save.completed = 1;
     G.save_dirty = 1; G.save_now = 1;
 }
 
@@ -124,8 +202,8 @@ static void respawn_at_bench(void) {
     int abil = G.save.abil;
     world_load(G.save.bench_room);
     player_reset();
-    P.abil = abil; P.airjump = (abil & AB_DJUMP) != 0;
-    stats_apply(); P.hp = P.maxhp;
+    P.abil = abil;
+    stats_apply(); P.airjump = stat_airjumps(abil); P.hp = P.maxhp;
     P.x = (float)ROOMS[G.room].bench_x; P.y = (float)(G.room_h - 40);
     P.safe_x = P.x; P.safe_y = P.y; P.state = PS_SIT; P.t = 0;
     for (int i = 0; i < 5; i++) { P.sc_x[i] = P.x; P.sc_y[i] = P.y - 11; }
@@ -154,7 +232,7 @@ void world_start(int fresh) {
 
 void world_grant(int ab) {
     G.save.abil |= ab; P.abil |= ab;
-    if (ab == AB_DJUMP) P.airjump = 1;
+    if (ab == AB_DJUMP) P.airjump = stat_airjumps(P.abil);
     if (ab == AB_SPELL) P.soul = P.maxsoul;
     G.item_kind = IT_ABILITY; G.item = ab; G.screen = SC_ITEM; G.endt = 0; G.save_dirty = 1;
 }
@@ -233,14 +311,19 @@ static int interact(const Room *r) {
     }
     if (up && r->bench_x && near_floor(r->bench_x)) {
         P.state = PS_SIT; P.t = 0; P.x = (float)r->bench_x; P.vx = 0; P.charge = 0; P.slash = SL_NONE;
-        P.hp = P.maxhp; G.save.bench_room = G.room; G.save_dirty = 1; G.save_now = 1;
+        P.hp = P.maxhp; P.ward_t = 0; G.save.bench_room = G.room; G.save_dirty = 1; G.save_now = 1;
         memset(G.save.slain, 0, sizeof G.save.slain);     /* resting wakes the world */
         spawn_foes(r);
         G.msg = "RESTED. THE CREATURES STIR AGAIN."; G.msg_t = 150;
         fx_burst(P.x, P.y - 12, 24, 0xff90e0ffu, 2.0f);
     } else if (up && r->gate_to >= 0 && near_floor(r->gate_x)) {
-        if (gate_open(r->gate_lock)) { travel_gate(r); return 1; }
-        G.msg = r->gate_lock == LOCK_SIGILS ? "SEALED. THREE SIGILS ARE NEEDED." : "THE DOOR DOES NOT KNOW YOU YET.";
+        if (gate_usable(r)) { travel_gate(r); return 1; }
+        G.msg = r->gate_lock == LOCK_SIGILS ? "SEALED. THREE SIGILS ARE NEEDED."
+              : r->gate_lock == LOCK_SEALS ? "SEALED. TWO DEEP SEALS ARE NEEDED."
+              : r->gate_lock == LOCK_EMBER ? "IT WILL OPEN WHEN THE FIRST EMBER FALLS."
+              : r->gate_lock == LOCK_KNOWN ? "BARRED FROM THE OTHER SIDE."
+              : r->gate_lock == LOCK_QUAKE ? "RUBBLE. SOMETHING HEAVIER COULD BREAK IT."
+              : "THE DOOR DOES NOT KNOW YOU YET.";
         G.msg_t = 120;
     }
     if (r->item_kind && !item_taken(r->item_id) &&
@@ -279,6 +362,7 @@ void world_update(void) {
     }
 
     track_safe_ground();
+    find_veils(r);
     if (!G.fighting && interact(r)) return;
     r = &ROOMS[G.room];
 
@@ -295,8 +379,9 @@ void world_update(void) {
             set_gates(0);
             memset(G.hz, 0, sizeof G.hz); memset(G.foe, 0, sizeof G.foe);
             if (REWARD[kind]) world_grant(REWARD[kind]);
-            else if (kind == BOSS_FIRST) { G.screen = SC_ENDING; G.endt = 0; }
-            else { G.item_kind = IT_NONE; G.item = kind; G.screen = SC_ITEM; G.endt = 0; }   /* sigil */
+            else if (kind == BOSS_FIRST || kind == BOSS_UNDERVOW) { G.item = kind; G.screen = SC_ENDING; G.endt = 0; }
+            else if (boss_relic(kind) >= 0) { G.item_kind = IT_RELIC; G.item = boss_relic(kind); G.screen = SC_ITEM; G.endt = 0; stats_apply(); }
+            else { G.item_kind = IT_NONE; G.item = kind; G.screen = SC_ITEM; G.endt = 0; }   /* sigil or seal */
             return;
         }
     }

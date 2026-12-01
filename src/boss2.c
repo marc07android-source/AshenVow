@@ -1,4 +1,4 @@
-/* Six more bosses. Each is a body, a style and two lists of moves drawn from
+/* Fourteen more bosses. Each is a body, a style and two lists of moves drawn from
    one shared library, so a new boss costs very little code or memory. */
 #include <math.h>
 #include "boss2.h"
@@ -28,6 +28,31 @@ static const Def DEFS[] = {
  { BOSS_FIRST,   26, 46, 950, ST_THRONE, 20, 1.3f,
    { M_BLINK, M_RAIN, M_RING, M_DASH, M_BOOMER },
    { M_BLINK, M_RAIN, M_RING, M_DASH, M_BOOMER, M_BEAM, M_WAVE, M_FAN, M_BREATH } },
+ /* Act II: they hit harder (see below) and share nine moves of their own */
+ { BOSS_INDEX,    34, 52, 1250, ST_INK,    28, 0.6f,
+   { M_FAN, M_SPIRAL, M_PINCER, M_BLINK },
+   { M_FAN, M_SPIRAL, M_PINCER, M_BLINK, M_CROSS, M_BEAM } },
+ { BOSS_ROC,      54, 42, 1400, ST_WIND,   28, 1.0f,
+   { M_ZIGZAG, M_LEAP, M_BREATH, M_SEEK },
+   { M_ZIGZAG, M_LEAP, M_BREATH, M_SEEK, M_PILLARS, M_BOOMER } },
+ { BOSS_ORRERY,   40, 48, 1550, ST_BRASS,  26, 0.5f,
+   { M_ORBIT, M_BEAM, M_RING, M_CROSS },
+   { M_ORBIT, M_BEAM, M_RING, M_CROSS, M_GEYSER, M_SPIRAL, M_DASH } },
+ { BOSS_SALTKING, 42, 56, 1750, ST_SALT,   28, 0.7f,
+   { M_GEYSER, M_LOB, M_LEAP, M_PINCER },
+   { M_GEYSER, M_LOB, M_LEAP, M_PINCER, M_RAIN, M_SUMMON, M_BURROW } },
+ { BOSS_TWINS,    28, 48, 1850, ST_MIRROR, 22, 1.2f,
+   { M_MIRROR, M_BOOMER, M_FAN, M_DASH },
+   { M_MIRROR, M_BOOMER, M_FAN, M_DASH, M_CROSS, M_ORBIT, M_SEEK } },
+ { BOSS_UNDERVOW, 44, 58, 2600, ST_VOID,   20, 1.0f,
+   { M_SPIRAL, M_PILLARS, M_SEEK, M_DASH, M_PINCER },
+   { M_SPIRAL, M_PILLARS, M_SEEK, M_MIRROR, M_CROSS, M_ORBIT, M_ZIGZAG, M_GEYSER, M_CHASE, M_BEAM } },
+ { BOSS_SCRIBE,   24, 44, 1900, ST_INK,    20, 1.4f,
+   { M_SEEK, M_MIRROR, M_FAN, M_WAVE },
+   { M_SEEK, M_MIRROR, M_FAN, M_WAVE, M_SPIRAL, M_CROSS, M_BLINK } },
+ { BOSS_TYRANT,   48, 60, 2100, ST_WIND,   22, 1.1f,
+   { M_ZIGZAG, M_PILLARS, M_LEAP, M_BREATH },
+   { M_ZIGZAG, M_PILLARS, M_LEAP, M_BREATH, M_ORBIT, M_RING, M_DASH, M_CHASE } },
 };
 
 static const Def *def(void) {
@@ -45,7 +70,11 @@ static int  toward(void) { return P.x < B.x ? -1 : 1; }
 
 static Hazard *emit(int type, float x, float y, float vx, float vy, float w, float h, int warn, int life) {
     Hazard *z = hz_spawn(type, x, y, vx, vy, w, h, warn, life);
-    if (z) z->style = def()->style;
+    if (z) {
+        z->style = def()->style;
+        /* in Act II the great blows take two masks */
+        if (B.kind > BOSS_FIRST && (type == HZ_BEAM || type == HZ_ERUPT)) z->dmg = 2;
+    }
     return z;
 }
 static void waves(float speed, float height) {
@@ -180,7 +209,7 @@ static void run_move(void) {
         if (t == 40) {
             int alive = 0;
             for (int i = 0; i < MAX_FOE; i++) alive += G.foe[i].type != 0;
-            int base = B.kind * 4;                   /* helpers from this boss's biome */
+            int base = boss_biome(B.kind) * 4;       /* helpers from this boss's biome */
             int sp = base;
             for (int k = 0; k < 4; k++)
                 if (SPECIES[base+k].beh == FB_WALKER || SPECIES[base+k].beh == FB_BURSTER || SPECIES[base+k].beh == FB_CHARGER) { sp = base + k; break; }
@@ -248,8 +277,134 @@ static void run_move(void) {
         }
         if (t > 14 + n * 14 + 36) done();
     } break;
+    case M_SPIRAL: {                     /* a turning stream: circle with it */
+        int end = wind + (two ? 96 : 76);
+        if (t >= wind && t < end && t % (two ? 5 : 6) == 0) {
+            float a = (t - wind) * 0.11f * (B.count ? -1 : 1);
+            int arms = two ? 3 : 2;
+            for (int i = 0; i < arms; i++) {
+                float q = a + 6.2831853f * i / arms;
+                emit(HZ_BOLT, B.x, mouth, cosf(q) * 2.1f, sinf(q) * 2.1f, 9, 9, 0, 170);
+            }
+        }
+        if (t > end + 40) done();
+    } break;
+    case M_CROSS: {                      /* a wall of shot from each side, each with one gap */
+        int walls = two ? 3 : 2;
+        if (t >= wind && (t - wind) % 62 == 0 && B.step < walls) {
+            int from_left = (B.step & 1) ^ (P.x > ARENA_W / 2);
+            int gap = rnd(3);
+            for (int k = 0; k < 7; k++) {
+                if (k == gap || k == gap + 1) continue;
+                emit(HZ_BOLT, from_left ? WALL_L + 6.0f : WALL_R - 6.0f, FLOOR_Y - 8.0f - k * 21.0f,
+                     (from_left ? 1.0f : -1.0f) * (two ? 2.9f : 2.4f), 0, 10, 10, 26, 280);
+            }
+            B.step++;
+        }
+        B.face = toward();
+        if (t > wind + walls * 62 + 60) done();
+    } break;
+    case M_SEEK: {                       /* slow hunters: outrun them or strike them with a spell */
+        int n = two ? 5 : 3;
+        if (t >= wind && (t - wind) % 16 == 0 && B.step < n) {
+            float a = -1.5707963f + (B.step - (n - 1) * 0.5f) * 0.7f;
+            emit(HZ_SEEK, B.x + cosf(a) * 26, B.y - B.h + sinf(a) * 12, cosf(a) * 2.2f, sinf(a) * 2.2f, 11, 11, 14, 170);
+            B.step++;
+        }
+        if (t > wind + n * 16 + 56) done();
+    } break;
+    case M_GEYSER:                       /* every other column, then the ones between */
+        if (t == 14 || t == 66 || (two && t == 118)) {
+            int odd = (t == 66);
+            float shift = (float)(((int)P.x) % 112);
+            for (int i = 0; i < 6; i++) erupt(shift + i * 112.0f + (odd ? 56.0f : 0.0f) - 4.0f, 52, 34);
+            G.shake = 5;
+        }
+        if (t > (two ? 186 : 134)) done();
+        break;
+    case M_PILLARS: {                    /* a row of columns marching across the room */
+        if (B.step == 0 && t == 12) { B.count = P.x < ARENA_W / 2; B.step = 1; }
+        int n = 10, gap = two ? 8 : 10;
+        if (B.step >= 1 && B.step <= n && t >= 14 && (t - 14) % gap == 0) {
+            float x = WALL_L + 22.0f + (B.step - 1) * 63.0f;
+            erupt(B.count ? ARENA_W - x : x, 66, 30);
+            B.step++;
+        }
+        B.face = toward();
+        if (t > 14 + n * gap + 52) done();
+    } break;
+    case M_ORBIT: {                      /* blades that circle outward from the boss */
+        if (t == wind) {
+            int n = two ? 5 : 3;
+            for (int i = 0; i < n; i++) {
+                Hazard *z = emit(HZ_BLADE, B.x, mouth, 6.2831853f * i / n, two ? 0.062f : 0.05f, 16, 16, 0, 130);
+                if (z) z->id = i;
+            }
+        }
+        if (t > wind) B.vx = toward() * (two ? 0.8f : 0.55f);
+        if (t > wind + 138) done();
+    } break;
+    case M_ZIGZAG:                       /* rebounds about the room, then drops */
+        if (B.step == 0) {
+            B.face = toward();
+            if (t >= wind + 6) { B.step = 1; B.vx = B.face * (two ? 5.6f : 4.6f); B.vy = -(two ? 5.0f : 4.2f); B.y -= 2; }
+        } else if (B.step == 1) {
+            B.y += B.vy;
+            if ((B.vx < 0 && B.x <= WALL_L + B.w/2 + 1) || (B.vx > 0 && B.x >= WALL_R - B.w/2 - 1)) {
+                B.vx = -B.vx; B.face = B.vx < 0 ? -1 : 1; B.count++; G.shake = 6;
+            }
+            if (B.vy < 0 && B.y - B.h < 34) { B.vy = -B.vy; B.count++; }
+            if (B.vy > 0 && B.y >= FLOOR_Y) {
+                B.y = FLOOR_Y; B.vy = -B.vy; B.count++; thud();
+                if (two) waves(2.8f, 13);
+            }
+            if (B.count >= (two ? 8 : 6)) { B.step = 2; B.vx *= 0.3f; B.vy = 0; }
+        } else if (B.step == 2) {
+            if (!airborne(0.35f)) { B.vx = 0; B.step = 3; B.t = 200; thud(); }
+        } else if (t > 236) done();
+        break;
+    case M_MIRROR: {                     /* it steps to your reflection and strikes from there */
+        int times = two ? 3 : 2;
+        B.hidden = t > 8 && t < 26;
+        if (t == 8) fx_burst(B.x, mouth, 18, 0xfffff0c0u, 3.0f);
+        if (t == 26) {
+            B.x = clampf(ARENA_W - P.x, WALL_L + B.w/2 + 6, WALL_R - B.w/2 - 6);
+            if (fabsf(B.x - P.x) < 110) B.x = P.x < ARENA_W / 2 ? WALL_R - 50.0f : WALL_L + 50.0f;
+            B.face = toward();
+            fx_burst(B.x, mouth, 18, 0xfffff0c0u, 3.0f);
+        }
+        if (t == 48) {                   /* the true shot, and its echo from the other wall */
+            float base = atan2f((P.y - 10) - mouth, P.x - B.x);
+            for (int i = -1; i <= 1; i++)
+                emit(HZ_BOLT, B.x, mouth, cosf(base + i * 0.3f) * 3.2f, sinf(base + i * 0.3f) * 3.2f, 10, 10, 0, 170);
+            float gx = B.face > 0 ? WALL_R - 6.0f : WALL_L + 6.0f;
+            emit(HZ_BOLT, gx, FLOOR_Y - 11.0f, -B.face * 2.9f, 0, 11, 11, 24, 240);
+        }
+        if (t > 76) { if (B.count < times - 1) { B.count++; B.t = 0; } else if (t > 96) done(); }
+    } break;
+    case M_PINCER: {                     /* eruptions close in from both walls and stop short of you */
+        if (B.step == 0 && t >= 14) { B.tx = clampf(P.x, 90, ARENA_W - 90); B.step = 1; }
+        int gap = two ? 7 : 9;
+        if (B.step >= 1 && t >= 14 && (t - 14) % gap == 0) {
+            float l = WALL_L + 18.0f + (B.step - 1) * 46.0f, r = WALL_R - 18.0f - (B.step - 1) * 46.0f;
+            int any = 0;
+            if (l < B.tx - 40) { erupt(l, 52, 28); any = 1; }
+            if (r > B.tx + 40) { erupt(r, 52, 28); any = 1; }
+            if (any) B.step++;
+            else if (B.step < 100) {     /* last, the middle: step into the cleared edge */
+                erupt(B.tx, 66, 46); erupt(B.tx - 24, 66, 46); erupt(B.tx + 24, 66, 46);
+                B.step = 100; B.count = t;
+            }
+        }
+        if (B.step >= 100 && t > B.count + 80) done();
+    } break;
     default: done(); break;
     }
+}
+
+int boss2_heavy(void) {
+    if (B.kind <= BOSS_FIRST || B.kind >= BOSS_DUMMY || B.state != BS_MOVE) return 0;
+    return (B.move == M_DASH && B.t > 36 && B.step == 0) || (B.move == M_ZIGZAG && B.step == 1);
 }
 
 void boss2_update(void) {
@@ -271,6 +426,7 @@ void boss2_update(void) {
 
 void boss2_draw(float x, float y, int flash, int tell) {
     const int f = B.face, two = B.phase == 2, mv = B.state == BS_MOVE ? B.move : M_NONE;
+    if (B.kind > BOSS_FIRST) { boss3_draw(x, y, flash, tell); return; }
     const int dead = B.state == BS_DEAD, down = B.state == BS_STAGGER || dead;
     const float breathe = wave(G.frame) * 1.5f;
     const float walk = (B.vx != 0 && B.y >= FLOOR_Y) ? wave(G.frame * (mv == M_DASH ? 7 : 3)) : 0;

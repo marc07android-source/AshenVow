@@ -21,13 +21,21 @@ const Theme THEME[THEME_COUNT] = {
  { RGB(12,17,20),   RGB(70,82,64),   RGB(40,50,42),   RGB(24,31,27),  RGB(13,15,13),  RGB(196,190,156), RGB(112,112,88), RGBA(180,220,140,255), -1 },
  { RGB(20,16,40),   RGB(84,70,132),  RGB(54,44,92),   RGB(34,28,60),  RGB(15,12,28),  RGB(208,194,250), RGB(122,108,172),RGBA(255,236,180,255),  1 },
  { RGB(18,5,10),    RGB(124,40,20),  RGB(70,22,20),   RGB(40,13,14),  RGB(18,8,9),    RGB(255,194,88),  RGB(158,104,50), RGBA(255,170,60,255),   2 },
+ /* Act II */
+ { RGB(6,8,22),     RGB(30,40,86),   RGB(22,28,62),   RGB(14,18,40),  RGB(8,9,20),    RGB(168,186,240), RGB(86,98,152),  RGBA(160,190,255,255),  0 },
+ { RGB(44,74,92),   RGB(168,190,176),RGB(104,130,130),RGB(66,88,92),  RGB(22,32,36),  RGB(226,238,206), RGB(130,152,130),RGBA(240,255,236,255),  0 },
+ { RGB(24,16,10),   RGB(112,78,34),  RGB(74,52,28),   RGB(46,32,20),  RGB(20,14,9),   RGB(240,198,104), RGB(148,108,54), RGBA(255,214,130,255),  1 },
+ { RGB(38,26,32),   RGB(146,108,108),RGB(100,74,80),  RGB(66,48,56),  RGB(30,22,28),  RGB(252,226,216), RGB(172,138,134),RGBA(255,236,228,255), -1 },
+ { RGB(18,28,52),   RGB(122,148,180),RGB(82,104,140), RGB(48,64,96),  RGB(16,24,44),  RGB(232,250,255), RGB(142,176,204),RGBA(255,214,250,255),  1 },
+ { RGB(2,1,6),      RGB(38,14,62),   RGB(28,10,46),   RGB(18,7,30),   RGB(7,3,12),    RGB(178,124,240), RGB(88,54,134),  RGBA(190,130,255,255),  2 },
+ /* the training room */
  { RGB(14,18,26),   RGB(40,50,68),   RGB(32,40,54),   RGB(24,30,42),  RGB(10,12,18),  RGB(140,146,166), RGB(84,90,108),  RGBA(190,200,220,255),  1 },
 };
 
 int theme_index(void) {
     if (G.screen == SC_TITLE || G.screen == SC_HALL) return 0;
     if (G.adventure) return ROOMS[G.room].biome;
-    return G.mode == BOSS_DUMMY ? THEME_COUNT - 1 : G.mode < BOSS_COUNT ? G.mode : 0;
+    return G.mode == BOSS_DUMMY ? THEME_COUNT - 1 : G.mode < BOSS_COUNT ? boss_biome(G.mode) : 0;
 }
 
 /* cheap repeatable noise: the same place always looks the same */
@@ -93,6 +101,8 @@ static void gear(float x, float y, float r, int spin, uint32_t c, uint32_t hub) 
     }
     ellipse(x, y, r * 0.25f, r * 0.25f, hub);
 }
+
+static void rays(float x, float y, float len, int n, int spin, uint32_t c);
 
 /* ------------------------------ biome layers ---------------------------- */
 static void p_ruin(float x, float b, int i, const Theme *t, uint32_t c) {      /* broken towers */
@@ -238,6 +248,94 @@ static void p_banner(float x, float b, int i, const Theme *t, uint32_t c) {
     ring(x + 14 + s * 0.5f, top + 38, 8, 2, fade_to(t->edge, 150)); rect(x + 13 + s * 0.5f, top + 24, 2, 28, fade_to(t->edge, 150));
 }
 
+static void p_shelves(float x, float b, int i, const Theme *t, uint32_t c) {   /* stacks of books */
+    float h = 120 + hashi(i, 1) % 80;
+    rect(x, b - h, 52, h + 100, c);
+    for (int row = 0; row < 6; row++) {
+        float y = b - h + 8 + row * 22;
+        rect(x + 3, y, 46, 17, mixc(c, t->sky, 150));
+        float bx = x + 5;
+        for (int k = 0; k < 6 && bx < x + 45; k++) {
+            int v = hashi(i * 11 + row, k); float w = 4 + v % 4, bh = 10 + (v >> 4) % 7;
+            if (v % 7) rect(bx, y + 17 - bh, w, bh, mixc(c, (v & 32) ? RGB(120,90,80) : t->edge, 24 + v % 30));
+            bx += w + 1;
+        }
+    }
+    if (i & 1) { float s = sway(2, i * 7) * 5; limb(x + 76, -4, x + 76 + s, 60 + hashi(i, 3) % 60, 1, 1, c);
+        glow(x + 76 + s, 64 + hashi(i, 3) % 60, 20, 20, RGBA(120,160,255,60)); ellipse(x + 76 + s, 64 + hashi(i, 3) % 60, 3, 4, RGB(176,200,255)); }
+}
+static void p_cliff(float x, float b, int i, const Theme *t, uint32_t c) {     /* sheer pillars of rock */
+    float h = 70 + hashi(i, 1) % 110, w = 40 + hashi(i, 2) % 34;
+    quad(x, b - h, x + w, b - h + 10, x + w + 12, b + 100, x - 14, b + 100, c);
+    for (int k = 0; k < 4; k++) rect(x - 4 + k, b - h + 24 + k * 30 + hashi(i, k) % 10, w + 4, 2, mixc(c, t->edge, 38));
+    tri(x, b - h, x + w * 0.4f, b - h - 14, x + w, b - h + 10, c);
+    if (hashi(i, 5) % 3 == 0) {                                 /* a torn banner in the gale */
+        float s = sway(9, i * 13) * 6;
+        rect(x + w * 0.5f, b - h - 40, 2, 40, c);
+        tri(x + w * 0.5f, b - h - 40, x + w * 0.5f + 30 + s, b - h - 32 + s * 0.5f, x + w * 0.5f, b - h - 24, fade_to(RGB(170,90,70), 220));
+    }
+}
+static void p_clockwork(float x, float b, int i, const Theme *t, uint32_t c) {
+    float r = 22 + hashi(i, 1) % 26, y = b - 30 - hashi(i, 2) % 110;
+    gear(x + 30, y, r, (i & 1 ? 1 : -1) * G.frame / (3 + i % 4 + 3) + i * 5, c, fade_to(t->horizon, 255));
+    gear(x + 30 + r * 1.35f, y + r * 0.8f, r * 0.55f, (i & 1 ? -1 : 1) * G.frame / 4, c, fade_to(t->horizon, 255));
+    rect(x + 28, y, 4, 300, c);
+}
+static void p_pendulum(float x, float b, int i, const Theme *t, uint32_t c) {
+    float s = sway(3, i * 23) * 34, len = 90 + hashi(i, 4) % 80;
+    limb(x, -6, x + s, len, 3, 3, c); ellipse(x + s, len, 13, 13, c); ring(x + s, len, 8, 2, mixc(c, t->edge, 70));
+    rect(x + 66, -4, 14, SCREEN_H, c); for (int k = 0; k < 6; k++) rect(x + 62, 18 + k * 48, 22, 5, c);
+}
+static void p_saltcol(float x, float b, int i, const Theme *t, uint32_t c) {   /* columns of salt */
+    float w = 18 + hashi(i, 1) % 18, waist = w * 0.35f, mid = 90 + hashi(i, 2) % 70;
+    quad(x - w, -4, x + w, -4, x + waist, mid, x - waist, mid, c);
+    quad(x - waist, mid, x + waist, mid, x + w * 1.3f, b + 80, x - w * 1.3f, b + 80, c);
+    tri(x - w * 0.5f, -4, x - w * 0.2f, mid, x, -4, fade_to(t->edge, 28));
+    for (int k = 0; k < 3; k++) { float px = x + 36 + k * 15, h = 8 + hashi(i, k + 4) % 24;
+        quad(px - 7, b + 40, px - 4, b + 24 - h, px + 3, b + 20 - h, px + 7, b + 40, mixc(c, t->edge, 40 + k * 22)); }
+}
+static void p_niches(float x, float b, int i, const Theme *t, uint32_t c) {
+    rect(x, b - 130, 90, 240, c);
+    for (int row = 0; row < 3; row++) for (int k = 0; k < 3; k++) {
+        float nx = x + 18 + k * 27, ny = b - 92 + row * 40;
+        arch(nx, ny, 17, 17, fade_to(t->sky, 210));
+        if (hashi(i * 3 + row, k) % 3 == 0) { ellipse(nx, ny - 8, 5, 6, mixc(c, t->edge, 90)); rect(nx - 4, ny - 4, 8, 4, mixc(c, t->edge, 70)); }
+        else if (hashi(i * 3 + row, k) % 7 == 1) { rect(nx - 1, ny - 8, 2, 8, t->edge); glow(nx, ny - 10, 10, 10, RGBA(255,200,170,90)); }
+    }
+}
+static void p_mirrors(float x, float b, int i, const Theme *t, uint32_t c) {   /* standing glass */
+    float h = 70 + hashi(i, 1) % 80, w = 24 + hashi(i, 2) % 16, y = b - h;
+    quad(x, y + 14, x + w * 0.5f, y, x + w, y + 14, x + w, b + 60, c); tri(x, y + 14, x, b + 60, x + w, b + 60, c);
+    vgrad(x + 4, y + 16, w - 8, h - 22, fade_to(mixc(t->horizon, RGB(220,190,255), 110), 150), fade_to(t->horizon, 40));
+    int gl = (G.frame + i * 47) % 190;
+    if (gl < 40) { float gy = y + 16 + gl * (h - 30) / 40.0f; tri(x + 4, gy + 10, x + w - 4, gy - 6, x + w - 4, gy - 1, RGBA(255,255,255,90)); }
+}
+static void p_topiary(float x, float b, int i, const Theme *t, uint32_t c) {
+    float h = 34 + hashi(i, 3) % 50, s = sway(1, i * 17) * 2;
+    rect(x + 14, b - h, 5, h + 90, c);
+    if (hashi(i, 4) % 2) { ellipse(x + 16 + s, b - h, 17, 15, c); ellipse(x + 16 + s, b - h - 21, 11, 10, c); }
+    else tri(x - 6, b - h + 14, x + 16 + s, b - h - 40, x + 38, b - h + 14, c);
+    for (int k = 0; k < 3; k++) {                                /* glass blossoms */
+        float fx = x + 56 + k * 14, fy = b + 6 - hashi(i, k + 8) % 26;
+        limb(fx, b + 40, fx + s, fy, 2, 1, c);
+        quad(fx + s - 4, fy, fx + s, fy - 6, fx + s + 4, fy, fx + s, fy + 3, fade_to((k & 1) ? RGB(255,190,240) : t->edge, 140));
+    }
+}
+static void p_voidshard(float x, float b, int i, const Theme *t, uint32_t c) { /* broken things adrift */
+    float y = 40 + hashi(i, 1) % 150 + sway(1, i * 29) * 9, r = 10 + hashi(i, 2) % 26, tilt = sway(1, i * 11) * 5;
+    quad(x - r, y + tilt, x - r * 0.2f, y - r * 0.8f, x + r, y - tilt, x + r * 0.1f, y + r * 1.4f, c);
+    quad(x - r * 0.5f, y + tilt * 0.5f, x - r * 0.2f, y - r * 0.55f, x + r * 0.2f, y - r * 0.2f, x, y + r * 0.5f, fade_to(t->edge, 34));
+}
+static void p_roots(float x, float b, int i, const Theme *t, uint32_t c) {
+    float h = 80 + hashi(i, 1) % 110, s = sway(1, i * 19) * 7;
+    limb(x, b + 70, x + 24 + s * 0.4f, b - h * 0.5f, 20, 9, c);
+    limb(x + 24 + s * 0.4f, b - h * 0.5f, x - 4 + s, b - h, 9, 2, c);
+    limb(x + 24 + s * 0.4f, b - h * 0.5f, x + 58 + s, b - h * 0.82f, 6, 1, c);
+    if (hashi(i, 3) % 2) { float ey = b - h * 0.62f; int blink = (G.frame + i * 53) % 220 < 210;
+        if (blink) { rect(x + 8 + s * 0.5f, ey, 4, 2, fade_to(t->mote, 200)); rect(x + 18 + s * 0.5f, ey, 4, 2, fade_to(t->mote, 200)); } }
+    limb(x + 80, -6, x + 70 - s, 30 + hashi(i, 4) % 70, 9, 1, c);
+}
+
 static void biome_layers(int b, const Theme *t) {
     switch (b) {
     case 0:                                                 /* dusk over a burnt town */
@@ -306,6 +404,67 @@ static void biome_layers(int b, const Theme *t) {
         layer(p_banner, 0.28f, 154, 210, t, t->back);
         layer(p_colonnade, 0.45f, 220, 256, t, t->back);
         fog(180, 90, RGB(255,120,40), 50);
+        break;
+    case 9:                                                 /* the drowned library */
+        glow(240, 30, 260, 130, RGBA(90,120,230,55));
+        layer(p_shelves, 0.13f, 96, 192, t, t->far);
+        for (int i = 0; i < 3; i++) shaft(50 + i * 170 + sway(1, i * 19) * 10, 40, 22, RGBA(140,170,255,22));
+        layer(p_shelves, 0.36f, 176, 236, t, t->back);
+        for (int i = 0; i < 12; i++) {                      /* pages adrift */
+            float x = (float)((i * 97 + G.frame / 3) % 540) - 30, y = 36 + (i * 53) % 170 + wave(G.frame / 2 + i * 11) * 9;
+            float f2 = wave(G.frame + i * 7) * 4;
+            quad(x - 5, y - f2, x + 4, y - 3 + f2, x + 6, y + 3 - f2, x - 3, y + 5 + f2, RGBA(226,222,200,90));
+        }
+        fog(190, 80, t->horizon, 100);
+        break;
+    case 10:                                                /* high cliffs in a gale */
+        glow(110, 66, 120, 90, RGBA(255,244,200,70)); ellipse(110, 66, 20, 20, RGBA(255,248,220,180));
+        for (int i = 0; i < 7; i++) {
+            float x = (float)((i * 131 + G.frame / (2 + i % 3)) % 660) - 90, y = 30 + (i * 37) % 100;
+            ellipse(x, y, 44 + i % 3 * 12, 9, RGBA(226,236,230,52)); ellipse(x + 22, y - 6, 24, 9, RGBA(226,236,230,52));
+        }
+        layer(p_cliff, 0.10f, 92, 178, t, t->far);
+        fog(150, 90, t->horizon, 130);
+        layer(p_cliff, 0.34f, 150, 232, t, t->back);
+        for (int i = 0; i < 14; i++) {                      /* streaks of wind */
+            float x = (float)((i * 113 + G.frame * (4 + i % 3)) % 640) - 80, y = 20 + (i * 71) % 220;
+            hgrad(x, y, 40 + i % 3 * 18, 1, RGBA(255,255,255,0), RGBA(255,255,255,80));
+        }
+        break;
+    case 11:                                                /* inside the great clock */
+        glow(300, 90, 190, 130, RGBA(255,180,60,60));
+        ring(300, 96, 82, 6, fade_to(t->far, 255));
+        for (int i = 0; i < 12; i++) limb(300 + CS[i] * 66, 96 + SN[i] * 66, 300 + CS[i] * 76, 96 + SN[i] * 76, 3, 3, fade_to(t->far, 255));
+        { int a = G.frame / 24; limb(300, 96, 300 + wave(a + 16) * 62, 96 + wave(a) * 62, 4, 1, fade_to(t->far, 255));
+          limb(300, 96, 300 + wave(a / 12 + 16) * 40, 96 + wave(a / 12) * 40, 6, 2, fade_to(t->far, 255)); }
+        layer(p_clockwork, 0.16f, 118, 206, t, t->far);
+        fog(170, 80, t->horizon, 90);
+        layer(p_pendulum, 0.40f, 180, 230, t, t->back);
+        break;
+    case 12:                                                /* salt vaults of the dead */
+        glow(240, 170, 280, 110, RGBA(255,180,170,50));
+        layer(p_saltcol, 0.12f, 84, 196, t, t->far);
+        fog(160, 90, t->horizon, 100);
+        layer(p_niches, 0.34f, 168, 224, t, t->back);
+        for (int i = 0; i < 24; i++) { int gl = (G.frame + i * 29) % 160; if (gl < 24) { float k = gl < 12 ? gl / 12.0f : (24 - gl) / 12.0f;
+            float x = (float)(hashi(i, 31) % 480), y = (float)(hashi(i, 32) % 220);
+            rect(x - 4 * k, y, 8 * k + 1, 1, RGBA(255,244,240,200)); rect(x, y - 4 * k, 1, 8 * k + 1, RGBA(255,244,240,200)); } }
+        break;
+    case 13:                                                /* the garden that repeats */
+        glow(130, 76, 120, 90, RGBA(255,210,250,80)); ellipse(130, 76, 22, 22, RGBA(240,236,255,220));
+        glow(350, 76, 120, 90, RGBA(190,240,255,80)); ellipse(350, 76, 22, 22, RGBA(226,248,255,220));
+        layer(p_mirrors, 0.12f, 84, 184, t, t->far);
+        fog(150, 70, t->horizon, 110);
+        layer(p_topiary, 0.36f, 134, 222, t, t->back);
+        vgrad(0, 226, SCREEN_W, 46, RGBA(200,230,255,60), RGBA(200,230,255,0));
+        break;
+    case 14:                                                /* below everything */
+        glow(240, 300, 320, 150, RGBA(130,50,220,100));
+        ellipse(240, 66, 44, 44, RGB(2,1,6)); ring(240, 66, 47 + wave(G.frame / 2) * 2, 2, RGBA(190,130,255,150));
+        rays(240, 66, 190, 9, G.frame / 20, RGBA(160,90,240,24));
+        layer(p_voidshard, 0.10f, 88, 0, t, t->far);
+        layer(p_roots, 0.34f, 156, 232, t, t->back);
+        fog(196, 76, RGB(120,60,200), 60);
         break;
     default:
         layer(p_arches, 0.2f, 128, 214, t, t->far);
@@ -459,7 +618,7 @@ static void boss_scene(int k, const Theme *t, float cx, float cy, int rage) {
             float s = sway(rage ? 14 : 4, i * 21) * 12; limb(cx + i * 122, cy - 130, cx + i * 122 + s, cy - 56, 2, 2, t->back);
             quad(cx + i*122 + s - 9, cy - 58, cx + i*122 + s + 9, cy - 58, cx + i*122 + s + 17, cy - 30, cx + i*122 + s - 17, cy - 30, RGB(150,124,86)); ellipse(cx + i*122 + s, cy - 28, 4, 4, RGB(100,80,56)); }
     } break;
-    default: {                                 /* the first hearth */
+    case 8: {                                  /* the first hearth */
         float br = wave(f * (rage ? 3 : 1)) * 6;
         rays(cx, cy - 4, 330, 14, f / (rage ? 5 : 12), RGBA(255,170,50, rage ? 52 : 30));
         glow(cx, cy - 4, 220, 170, RGBA(255,130,30,130));
@@ -476,6 +635,106 @@ static void boss_scene(int k, const Theme *t, float cx, float cy, int rage) {
         quad(cx - 30, cy + 74, cx + 30, cy + 74, cx + 54, cy + 150, cx - 54, cy + 150, t->back);
         for (int i = -1; i <= 1; i += 2) { p_colonnade(cx + i * 150 - 14, cy + 100, i, t, t->back); p_colonnade(cx + i * 212 - 14, cy + 124, i, t, t->back); p_banner(cx + i * 180 - 14, cy + 110, i + 2, t, t->back); }
         for (int i = 0; i < 24; i++) { int a = (f * (1 + i % 3) + i * 41) % 240; rect(cx - 210 + hashi(i, 5) % 420 + wave(f + i * 9) * 7, cy + 130 - a, 2, 2, fade_to(RGB(255,196,90), 230 - a * 230 / 240)); }
+    } break;
+    case 9: {                                  /* THE CATALOGUE: a wheel of drawers */
+        glow(cx, cy - 16, 210, 160, rage ? RGBA(150,90,255,90) : RGBA(90,130,255,80));
+        for (int i = -1; i <= 1; i += 2) { p_shelves(cx + i * 176 - 26, cy + 100, 3 + i, t, t->back); p_shelves(cx + i * 118 - 26, cy + 122, 8 + i, t, t->back); }
+        ellipse(cx, cy - 16, 82, 82, t->back); ring(cx, cy - 16, 88, 5, t->edge);
+        for (int ringi = 0; ringi < 3; ringi++) for (int i = 0; i < 12; i++) {
+            int a = i * 64 / 12 + (ringi & 1 ? -1 : 1) * f / (rage ? 3 : 9);
+            float r = 24 + ringi * 22, px = cx + wave(a + 16) * r, py = cy - 16 + wave(a) * r;
+            rect(px - 5, py - 4, 10, 8, mixc(t->far, t->edge, 30 + ringi * 24)); rect(px - 1, py - 1, 3, 2, RGB(230,220,180));
+        }
+        ellipse(cx, cy - 16, 13, 13, RGB(8,10,30)); ellipse(cx + wave(f / 3 + 16) * 4, cy - 16 + wave(f / 2) * 3, 5, 5, rage ? RGB(210,140,255) : RGB(140,180,255));
+        for (int i = 0; i < 16; i++) { int a = (f * (1 + (i & 1)) + i * 37) % 240; float px = cx - 190 + hashi(i, 8) % 380 + wave(f + i * 9) * 12, py = cy + 130 - a;
+            quad(px - 5, py, px + 4, py - 3, px + 6, py + 4, px - 3, py + 6, RGBA(232,226,200, rage ? 190 : 120)); }
+    } break;
+    case 10: {                                 /* THE EYRIE: a nest above the storm */
+        glow(cx, cy - 20, 230, 160, rage ? RGBA(255,220,170,80) : RGBA(220,255,240,70));
+        for (int i = 0; i < 9; i++) { float x = cx - 250 + (float)((i * 71 + f / (1 + i % 3)) % 500); float y = cy - 84 + (i * 29) % 76;
+            ellipse(x, y, 52, 13, fade_to(rage ? RGB(70,70,90) : RGB(120,140,140), 150)); ellipse(x + 20, y - 8, 28, 12, fade_to(rage ? RGB(70,70,90) : RGB(120,140,140), 150)); }
+        if (rage && f % 90 < 8) { float x = cx - 120 + (f / 90 * 97) % 240; limb(x, cy - 80, x - 14, cy - 30, 3, 2, RGB(255,255,230)); limb(x - 14, cy - 30, x + 4, cy - 16, 2, 2, RGB(255,255,230)); limb(x + 4, cy - 16, x - 10, cy + 40, 2, 1, RGB(255,255,230)); }
+        uint32_t c = t->back;
+        quad(cx - 40, cy + 44, cx + 40, cy + 44, cx + 66, cy + 160, cx - 66, cy + 160, c);
+        for (int i = 0; i < 22; i++) { float x = cx - 100 + i * 9.5f; int h = hashi(i, 12);
+            limb(x - 24, cy + 40 + h % 22, x + 30, cy + 20 + (h >> 4) % 34, 4, 1.5f, i & 1 ? c : t->far); }
+        for (int i = -1; i <= 1; i += 2) { ellipse(cx + i * 24, cy + 28, 15, 19, mixc(c, t->edge, 96)); p_cliff(cx + i * 196 - 20, cy + 40, i + 5, t, c); }
+        for (int i = 0; i < 16; i++) { float x = cx + 240 - (float)((f * (3 + i % 3) + i * 83) % 480), y = cy - 70 + (i * 47) % 190 + wave(f + i * 11) * 8;
+            tri(x - 7, y, x + 6, y - 3, x + 2, y + 2, RGBA(240,250,236,150)); }
+    } break;
+    case 11: {                                 /* THE ESCAPE WHEEL */
+        int spin = f / (rage ? 2 : 5);
+        glow(cx, cy - 6, 220, 170, RGBA(255, rage ? 130 : 190, 60, 90));
+        gear(cx, cy - 8, 92, spin, t->back, t->horizon);
+        gear(cx, cy - 8, 60, -spin * 2, t->far, t->horizon);
+        gear(cx - 158, cy + 30, 48, -spin * 2, t->back, t->horizon); gear(cx + 160, cy - 40, 56, -spin, t->back, t->horizon);
+        for (int i = 0; i < 12; i++) ellipse(cx + CS[i] * 76, cy - 8 + SN[i] * 76, 4, 4, RGB(250,214,126));
+        limb(cx, cy - 8, cx + wave(spin / 3 + 16) * 66, cy - 8 + wave(spin / 3) * 66, 7, 1, t->edge);
+        limb(cx, cy - 8, cx + wave(spin + 16) * 46, cy - 8 + wave(spin) * 46, 5, 1, RGB(255,236,176));
+        ellipse(cx, cy - 8, 10, 10, t->edge);
+        float s = sway(rage ? 8 : 4, 0) * 66;                /* the great pendulum */
+        limb(cx, cy - 112, cx + s, cy + 74, 5, 5, t->back); ellipse(cx + s, cy + 76, 22, 22, t->back); ring(cx + s, cy + 76, 14, 3, t->edge);
+        for (int i = -1; i <= 1; i += 2) { rect(cx + i * 208 - 12, cy - 140, 24, 300, t->back); for (int k = 0; k < 7; k++) rect(cx + i * 208 - 17, cy - 100 + k * 38, 34, 6, t->far); }
+    } break;
+    case 12: {                                 /* THE PICKLED THRONE */
+        glow(cx, cy + 10, 220, 170, rage ? RGBA(255,130,120,110) : RGBA(255,214,204,70));
+        for (int i = -3; i <= 3; i++) {        /* a crown of crystal behind the seat */
+            float h = 150 - i * i * 11 + (rage ? wave(f * 2 + i * 17) * 8 : 0), x = cx + i * 28;
+            tri3(x - 18, cy + 60, t->back, x + i * 9, cy + 60 - h, mixc(t->back, t->edge, 160), x + 18, cy + 60, t->back);
+            tri(x - 4, cy + 60, x + i * 9, cy + 60 - h, x + 6, cy + 60, fade_to(t->edge, 50));
+        }
+        rect(cx - 52, cy + 10, 104, 150, t->back); rect(cx - 66, cy + 52, 132, 12, t->far);
+        for (int i = -1; i <= 1; i += 2) { rect(cx + i * 62 - 9, cy + 16, 18, 140, t->back); ellipse(cx + i * 62, cy + 14, 12, 12, t->far);
+            p_niches(cx + i * 168 - 45, cy + 106, 4 + i, t, t->back); p_saltcol(cx + i * 108, cy + 90, 7 + i, t, t->far); }
+        for (int i = 0; i < 26; i++) { int a = (f * (1 + i % 2) + i * 31) % 230; rect(cx - 220 + hashi(i, 15) % 440 + wave(f / 2 + i * 7) * 3, cy - 110 + a, 2, 2, fade_to(RGB(255,244,238), 200)); }
+    } break;
+    case 13: {                                 /* THE LOOKING GLASS */
+        glow(cx, cy - 16, 200, 170, rage ? RGBA(255,150,230,90) : RGBA(190,236,255,80));
+        ellipse(cx, cy - 8, 82, 112, t->back);
+        ellipse(cx, cy - 8, 72, 102, rage ? RGB(90,52,104) : RGB(70,106,150));
+        for (int i = 0; i < 5; i++) { float y = cy - 80 + (float)((f / 2 + i * 38) % 160);
+            tri(cx - 56, y + 20, cx + 56, y - 14, cx + 56, y - 6, RGBA(255,255,255,26)); }
+        { float s = sway(2, 0) * 10;                    /* two figures that never quite match */
+          for (int i = -1; i <= 1; i += 2) { float px = cx + i * 28 + i * s; ellipse(px, cy - 30 + i * wave(f / 2) * 4, 9, 11, RGBA(214,236,255,70)); tri(px - 18, cy + 66, px, cy - 20, px + 18, cy + 66, RGBA(214,236,255,56)); } }
+        ring(cx, cy - 8, 78, 2, t->edge);
+        if (rage) for (int i = 0; i < 7; i++) limb(cx + 6, cy - 22, cx + CS[(i * 5) % 12] * 66, cy - 22 + SN[(i * 5) % 12] * 84, 1.6f, 0.4f, RGBA(255,255,255,170));
+        for (int i = 0; i < 12; i++) ellipse(cx + CS[i] * 80, cy - 8 + SN[i] * 108, 5, 5, mixc(t->far, t->edge, 90));
+        for (int i = -1; i <= 1; i += 2) { p_mirrors(cx + i * 140 - 16, cy + 96, 6, t, t->back); p_mirrors(cx + i * 196 - 16, cy + 108, 9, t, t->far); p_topiary(cx + i * 108 - 16, cy + 108, 2, t, t->back); }
+    } break;
+    case 14: {                                 /* THE BOTTOM OF IT: every broken vow looks up */
+        int open = rage ? 34 : 20;
+        glow(cx, cy - 24, 260, 180, RGBA(130,50,230,120));
+        rays(cx, cy - 24, 330, 11, -f / (rage ? 4 : 11), RGBA(180,100,255, rage ? 50 : 28));
+        for (int i = 0; i < 3; i++) ring(cx, cy - 24, 104 + i * 24 + wave(f / 2 + i * 21) * 5, 2, RGBA(150,90,230,120 - i * 30));
+        tri(cx - 104, cy - 24, cx, cy - 24 - open * 2, cx + 104, cy - 24, RGB(216,196,240)); tri(cx - 104, cy - 24, cx, cy - 24 + open * 2, cx + 104, cy - 24, RGB(216,196,240));
+        ellipse(cx + wave(f / 4) * 14, cy - 24, open, open, rage ? RGB(230,70,200) : RGB(140,70,220));
+        ellipse(cx + wave(f / 4) * 14, cy - 24, 6, open * 0.8f, RGB(4,1,10));
+        for (int i = -5; i <= 5; i++) { float sw = sway(2, i * 13) * 8; limb(cx + i * 34, cy + 160, cx + i * 40 + sw, cy + 56 + (i * i) % 22, 22, 2, t->back); }
+        for (int i = -1; i <= 1; i += 2) { limb(cx + i * 230, cy - 150, cx + i * 130, cy - 20, 34, 3, t->back); chain(cx + i * 150, 140, 20 + i, t->back); }
+        for (int i = 0; i < 14; i++) p_voidshard(cx - 220 + i * 34, 0, i + 3, t, t->far);
+    } break;
+    case 15: {                                 /* THE LAST MARGIN: one lamp over an endless page */
+        glow(cx, cy - 30, 190, 150, rage ? RGBA(120,140,255,100) : RGBA(255,224,170,70));
+        for (int i = -1; i <= 1; i += 2) { p_shelves(cx + i * 190 - 26, cy + 100, 12 + i, t, t->back); p_shelves(cx + i * 136 - 26, cy + 118, 15 + i, t, t->back); }
+        float roll = sway(2, 0) * 4;
+        quad(cx - 92, cy - 96, cx + 92, cy - 96, cx + 80 + roll, cy + 90, cx - 80 + roll, cy + 90, RGB(150,144,126));
+        ellipse(cx, cy - 96, 98, 9, t->far); ellipse(cx + roll, cy + 90, 88, 9, t->far);
+        int lines = (f / (rage ? 3 : 8)) % 120;              /* the page writes itself */
+        for (int i = 0; i < 12 && i * 10 <= lines; i++) { float w = (float)(70 + hashi(i, 3) % 70); if (i == lines / 10) w = w * (lines % 10) / 10;
+            rect(cx - 70, cy - 80 + i * 13, w, 3, rage ? RGB(40,50,150) : RGB(54,44,66)); }
+        limb(cx + 120, cy - 120, cx + 60 + sway(6, 0) * 20, cy - 20, 7, 2, t->back);
+        for (int i = 0; i < 5; i++) tri(cx + 114 - i * 9, cy - 112 + i * 13, cx + 146 - i * 8, cy - 112 + i * 13, cx + 108 - i * 9, cy - 99 + i * 13, t->back);
+    } break;
+    case 16: {                                 /* THE ROOKERY: the old king's perch */
+        glow(cx, cy, 240, 170, rage ? RGBA(255,90,60,100) : RGBA(255,170,110,80));
+        ellipse(cx, cy - 20, 62, 62, rage ? RGB(196,80,60) : RGB(226,160,110));
+        for (int i = 0; i < 11; i++) { int a = f * (rage ? 2 : 1) / 3 + i * 6; float x = cx + wave(a + 16 + i * 5) * (90 + i * 11), y = cy - 40 + wave(a + i * 5) * (26 + i * 3);
+            float fl = wave(f * 4 + i * 13) * 5; limb(x - 9, y - fl, x, y, 1, 3, t->back); limb(x + 9, y - fl, x, y, 1, 3, t->back); }
+        uint32_t c = t->back;
+        rect(cx - 9, cy + 10, 18, 150, c); rect(cx - 96, cy + 14, 192, 9, c);
+        for (int i = -1; i <= 1; i += 2) { rect(cx + i * 88 - 4, cy - 28, 8, 46, c); tri(cx + i * 88 - 12, cy - 28, cx + i * 88, cy - 48, cx + i * 88 + 12, cy - 28, c);
+            p_cliff(cx + i * 170 - 20, cy + 30, i + 9, t, c); chain(cx + i * 58, 118, i * 9, c); }
+        for (int i = -4; i <= 4; i++) { ellipse(cx + i * 20, cy + 112 + (i & 1) * 6, 7, 7, mixc(c, t->edge, 80)); limb(cx + i * 20 - 14, cy + 126, cx + i * 20 + 14, cy + 118, 3, 3, mixc(c, t->edge, 60)); }
     } break;
     }
 }
@@ -563,6 +822,79 @@ void draw_vignette(void) {
 }
 
 /* -------------------------------- terrain -------------------------------- */
+/* a breakable wall or floor: pale seams that anyone paying attention can read */
+static void crack_marks(const Solid *s, const Theme *t) {
+    float w = s->x1 - s->x0, h = s->y1 - s->y0, cx = (s->x0 + s->x1) / 2, cy = (s->y0 + s->y1) / 2;
+    uint32_t seam = fade_to(t->edge, 190);
+    rect(s->x0, s->y0, w, h, fade_to(t->side, 80));
+    if (h > w) {
+        float y = s->y0 + 3;
+        for (int k = 0; k < 5; k++) { float nx = cx + ((k & 1) ? w * 0.28f : -w * 0.22f), ny = y + (h - 6) / 5;
+            limb(k ? cx + ((k & 1) ? -w * 0.22f : w * 0.28f) : cx, y, nx, ny, 1.6f, 1.2f, seam);
+            if (k & 1) limb(nx, ny, s->x0 + 1, ny + 6, 1.2f, 0.4f, seam);
+            else limb(nx, ny, s->x1 - 1, ny - 5, 1.2f, 0.4f, seam);
+            y = ny; }
+    } else {
+        float x = s->x0 + 3;
+        for (int k = 0; k < 6; k++) { float ny = cy + ((k & 1) ? h * 0.24f : -h * 0.24f), nx = x + (w - 6) / 6;
+            limb(x, k ? cy + ((k & 1) ? -h * 0.24f : h * 0.24f) : cy, nx, ny, 1.6f, 1.2f, seam);
+            if (k % 3 == 1) limb(nx, ny, nx + 7, s->y1 - 1, 1.0f, 0.4f, seam);
+            x = nx; }
+    }
+}
+
+void draw_features(void) {
+    for (int i = 0; i < updraft_count; i++) {       /* rising air: faint columns and flecks */
+        const Solid *u = &updrafts[i];
+        float w = u->x1 - u->x0, h = u->y1 - u->y0;
+        if (u->x1 < G.cam || u->x0 > G.cam + SCREEN_W || u->y1 < G.camy || u->y0 > G.camy + SCREEN_H) continue;
+        vgrad(u->x0, u->y0, w, h, RGBA(190,250,255,20), RGBA(190,250,255,90));
+        rect(u->x0, u->y0, 1, h, RGBA(214,252,255,70)); rect(u->x1 - 1, u->y0, 1, h, RGBA(214,252,255,70));
+        for (int k = 0; k < (int)h / 44; k++) {        /* arrows climbing the column */
+            float y = u->y1 - 10 - (float)((G.frame * 2 + k * 44) % (int)(h - 16)), x = u->x0 + w / 2;
+            limb(x - 9, y + 6, x, y, 2, 2, RGBA(240,255,255,170)); limb(x, y, x + 9, y + 6, 2, 2, RGBA(240,255,255,170));
+        }
+        for (int k = 0; k < (int)w; k += 8) rect(u->x0 + k + 1, u->y1 - 3, 5, 3, RGB(70,92,100));
+        for (int k = 0; k < 18; k++) {
+            float y = u->y1 - (float)((G.frame * (3 + k % 3) + k * 61) % (int)h);
+            float x = u->x0 + 5 + (float)(hashi(k, i + 40) % (int)(w - 10)) + wave(G.frame + k * 9) * 3;
+            rect(x, y, 1, 7 + k % 3 * 3, RGBA(240,255,255,180));
+        }
+    }
+    for (int i = 0; i < lantern_count; i++) {
+        float x = lanterns[i].x, y = lanterns[i].y;
+        if (x < G.cam - 40 || x > G.cam + SCREEN_W + 40 || y < G.camy - 40 || y > G.camy + SCREEN_H + 40) continue;
+        float dx = x - G.p.x, dy = y - (G.p.y - 10);
+        int ready = (G.p.abil & AB_HOOK) && dy <= -18 && dx * dx + dy * dy < HOOK_RANGE * HOOK_RANGE;
+        float pulse = wave(G.frame * 2 + i * 21);
+        glow(x, y, 20 + pulse * 3, 20 + pulse * 3, ready ? RGBA(120,230,255,130) : RGBA(255,196,110,80));
+        limb(x, y - 20, x, y - 6, 1, 1, RGB(150,130,110));
+        quad(x - 5, y - 3, x, y - 7, x + 5, y - 3, x, y - 1, RGB(110,86,66));
+        quad(x - 5, y - 3, x + 5, y - 3, x + 3, y + 6, x - 3, y + 6, ready ? RGB(190,248,255) : RGB(255,214,140));
+        rect(x - 4, y + 6, 8, 2, RGB(110,86,66));
+        if (ready) ring(x, y + 1, 10 + pulse * 2, 1.2f, RGBA(180,246,255,200));
+    }
+}
+
+void draw_veils(void) {
+    if (!G.adventure) return;
+    const Room *r = &ROOMS[G.room];
+    const Theme *t = &THEME[theme_index()];
+    for (int i = 0; i < r->nsec; i++) {
+        const Secret *s = &r->sec[i];
+        if (s->type != SEC_VEIL || secret_open(s->id)) continue;
+        float x0 = s->x0 <= 16 ? s->x0 - 2 : s->x0, x1 = s->x1 >= G.room_w - 16 ? s->x1 + 2 : s->x1;
+        rect(x0, s->y0, x1 - x0, s->y1 - s->y0, t->rock);
+        rect(x0, s->y0, x1 - x0, 1, fade_to(t->side, 120));
+        for (int k = 0; k < 4; k++) {                    /* the same boulders as real rock */
+            int h = hashi(s->id * 7 + k, 91);
+            float x = s->x0 + 12 + h % (int)(s->x1 - s->x0 - 24), y = s->y0 + 10 + (h >> 7) % (int)(s->y1 - s->y0 - 20), rr = 5 + (h >> 13) % 6;
+            quad(x - rr, y + 1, x - rr * 0.4f, y - rr * 0.55f, x + rr * 0.7f, y - rr * 0.35f, x + rr * 0.35f, y + rr * 0.5f, mixc(t->rock, t->side, 40));
+        }
+        if ((G.frame + s->id * 37) % 200 < 20) rect((s->x0 + s->x1) / 2, s->y0 + 12 + (G.frame + s->id * 37) % 200 * 2, 2, 2, fade_to(t->mote, 220));   /* a tell */
+    }
+}
+
 static int covered(float x, float y, int self) {
     for (int i = 0; i < level_count; i++)
         if (i != self && x > level[i].x0 && x < level[i].x1 && y > level[i].y0 && y < level[i].y1) return 1;
@@ -587,6 +919,21 @@ static void top_deco(int b, float x, float y, int h, const Theme *t) {
     case 7: if (h % 9 == 0) { rect(x, y - 6 - h % 3, 2, 6 + h % 3, RGB(226,216,200)); rect(x, y - 9 - h % 3, 2, 3, RGB(255,200,100)); glow(x + 1, y - 8 - h % 3, 10, 10, RGBA(255,206,130,70)); }
             if (h % 2 == 0) rect(x - 6, y + 4, 11, 1, fade_to(t->side, 120)); break;
     case 8: rect(x - 6, y + 4, 12, 1, fade_to(t->edge, 150)); if (h % 3 == 0) quad(x - 3, y + 9, x, y + 6, x + 3, y + 9, x, y + 12, fade_to(t->edge, 120)); break;
+    case 9: rect(x - 6, y + 5, 11, 1, fade_to(t->side, 150));
+            if (h % 6 == 0) { int n = 1 + h % 3; for (int k = 0; k < n; k++) rect(x - 5 + (k & 1) * 2, y - 3 - k * 3, 10, 3, k & 1 ? RGB(120,84,70) : RGB(196,188,164)); }
+            else if (h % 13 == 0) ellipse(x, y + 1, 7, 2, RGBA(60,80,200,200)); break;
+    case 10: if (h % 2 == 0) { float s = 2.5f + sway(11, h) * 2.5f; limb(x, y, x + s + 3, y - 4 - h % 4, 1.6f, 0.5f, RGB(166,178,116)); limb(x + 4, y, x + s + 6, y - 3 - h % 3, 1.4f, 0.5f, RGB(140,156,104)); }
+            if (h % 11 == 0) ellipse(x - 2, y, 4, 2, t->side); break;
+    case 11: rect(x - 6, y + 4, 12, 1, fade_to(t->edge, 120)); rect(x - 1, y + 6, 2, 2, t->edge);
+            if (h % 9 == 0) gear(x, y - 3, 5, G.frame / 5 + h % 64, t->side, t->rock); break;
+    case 12: ellipse(x, y + 0.5f, 7, 2, fade_to(t->edge, 190));
+            if (h % 5 == 0) { quad(x - 3, y, x - 2, y - 5 - h % 4, x + 2, y - 6 - h % 4, x + 3, y, RGBA(252,232,228,220)); }
+            else if (h % 17 == 0) { ellipse(x, y - 3, 3, 3, RGB(214,200,186)); rect(x - 2, y - 2, 4, 2, RGB(214,200,186)); } break;
+    case 13: rect(x - 6, y + 3, 12, 1, RGBA(255,255,255,70));
+            if (h % 5 == 0) { float s = sway(2, h) * 1.5f; limb(x, y, x + s, y - 6 - h % 5, 1.4f, 0.6f, RGB(130,170,180));
+                quad(x + s - 3, y - 7 - h % 5, x + s, y - 11 - h % 5, x + s + 3, y - 7 - h % 5, x + s, y - 4 - h % 5, h & 8 ? RGB(255,190,240) : RGB(200,244,255)); } break;
+    case 14: if (h % 4 == 0) { limb(x, y, x + sway(3, h) * 3, y - 5 - h % 8, 2, 0.4f, RGB(76,44,116)); }
+            if (h % 7 == 0) { int a = (G.frame + h % 80) % 80; rect(x, y - 3 - a * 0.4f, 2, 2, fade_to(t->mote, 190 - a * 2)); } break;
     default: if (h % 5 == 0) rect(x, y + 4, 6, 1, t->side); break;
     }
 }
@@ -604,6 +951,13 @@ static void under_deco(int b, float x, float y, int h, const Theme *t) {
         case 6: limb(x, y, x + 3, y + len, 2, 0.5f, RGB(96,90,66)); limb(x + 3, y + len, x + 1, y + len + 6, 1, 0.5f, RGB(96,90,66)); return;
         case 7: rect(x, y, 1, len, t->side); ellipse(x + 0.5f, y + len + 2, 2, 3, RGB(255,220,150)); return;
         case 8: tri(x - 3, y, x, y + 5, x + 3, y, t->edge); return;
+        case 9: { float s = sway(2, h) * 1.5f; limb(x, y, x + s, y + len, 1, 1, t->side);
+            quad(x + s - 4, y + len, x + s + 4, y + len - 1, x + s + 5, y + len + 7, x + s - 3, y + len + 8, RGBA(222,214,190,220)); } return;
+        case 10: limb(x, y, x + 3 + sway(9, h) * 3, y + len * 1.5f, 1.6f, 0.4f, RGB(110,130,90)); return;
+        case 11: if (h % 10 == 0) { gear(x, y + len * 0.5f, 6, -G.frame / 6, t->side, t->rock); } else { rect(x, y, 1, len + 4, t->side); ellipse(x + 0.5f, y + len + 6, 3, 3, t->edge); } return;
+        case 12: tri(x - 4, y, x - 1, y + len * 1.4f, x + 1, y, RGBA(250,228,222,230)); tri(x + 1, y, x + 3, y + len * 0.8f, x + 5, y, RGBA(230,196,192,230)); return;
+        case 13: quad(x - 3, y, x + 3, y, x + 1, y + len + 7, x - 2, y + len + 3, RGBA(214,244,255,190)); return;
+        case 14: limb(x, y, x + sway(2, h) * 4, y + len * 2.0f, 3, 0.4f, RGB(60,34,96)); return;
         default: break;
         }
     }
@@ -655,6 +1009,7 @@ void draw_terrain(void) {
                     quad(x - r, y + 1, x - r * 0.4f, y - r * 0.55f, x + r * 0.7f, y - r * 0.35f, x + r * 0.35f, y + r * 0.5f,
                          mixc(t->rock, t->side, 26 + (h >> 13) % 22));
                 }
+        if (s->tag) crack_marks(s, t);
         /* walls that can be climbed keep a bright face */
         if (s->grip && s->x1 - s->x0 < 80 && s->x0 > 0 && s->x1 < G.room_w) {
             rect(s->x0, y0, 2, s->y1 - y0, t->edge); rect(s->x1 - 2, y0, 2, s->y1 - y0, t->edge);

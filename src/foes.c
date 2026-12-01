@@ -1,4 +1,4 @@
-/* Ordinary enemies: 13 behaviours, 36 species (four per biome, in biome order).
+/* Ordinary enemies: 18 behaviours, 60 species (four per biome, in biome order).
    A species is just data, so it costs a few bytes. */
 #include <math.h>
 #include <string.h>
@@ -56,9 +56,56 @@ const Species SPECIES[SPECIES_COUNT] = {
  { "EMBER HOUND",   FB_CHARGER, SH_BEETLE, 76, ST_THRONE, C3(110,34,34),  C3(255,140,50) },
  { "CROWN WISP",    FB_BLINKER, SH_WISP,   56, ST_THRONE, C3(236,140,60), C3(255,236,180) },
  { "PYRE PRIEST",   FB_LOBBER,  SH_HUSK,   74, ST_THRONE, C3(96,40,52),   C3(255,168,60) },
+ /* Sunken Archive */
+ { "INK BLOT",      FB_SPLITTER,SH_BLOB,   90, ST_INK,    C3(40,52,92),   C3(130,170,255) },
+ { "CATALOGUER",    FB_SHOOTER, SH_TOME,   86, ST_INK,    C3(104,72,58),  C3(232,222,190) },
+ { "LOOSE LEAF",    FB_DIVER,   SH_WING,   64, ST_INK,    C3(176,166,140),C3(240,234,214) },
+ { "QUILL SENTRY",  FB_GUARD,   SH_HUSK,  112, ST_INK,    C3(58,66,104),  C3(210,196,150) },
+ /* Windscar Cliffs */
+ { "CRAG HORN",     FB_CHARGER, SH_BEETLE,100, ST_WIND,   C3(126,112,96), C3(226,214,186) },
+ { "GALE SHRIKE",   FB_DIVER,   SH_WING,   74, ST_WIND,   C3(82,104,116), C3(206,236,240) },
+ { "KITE SPIRIT",   FB_BOMBER,  SH_WISP,   68, ST_WIND,   C3(164,204,206),C3(240,255,250) },
+ { "SCREE ROLLER",  FB_ROLLER,  SH_COG,   108, ST_WIND,   C3(112,104,98), C3(182,206,196) },
+ /* Clockwork Spire */
+ { "COG ROLLER",    FB_ROLLER,  SH_COG,   116, ST_BRASS,  C3(150,112,52), C3(244,204,110) },
+ { "PISTON GUARD",  FB_GUARD,   SH_HUSK,  128, ST_BRASS,  C3(118,92,60),  C3(236,186,96) },
+ { "SPARK DRONE",   FB_BOMBER,  SH_COG,    80, ST_BRASS,  C3(130,100,64), C3(150,226,255) },
+ { "ARC TURRET",    FB_TURRET,  SH_EYE,    96, ST_BRASS,  C3(142,108,60), C3(160,232,255) },
+ /* Salt Catacombs */
+ { "BRINE HUSK",    FB_SPLITTER,SH_HUSK,  120, ST_SALT,   C3(190,180,168),C3(240,170,150) },
+ { "SALT MENDER",   FB_MENDER,  SH_PLANT, 100, ST_SALT,   C3(168,150,146),C3(150,255,180) },
+ { "CUBE THROWER",  FB_LOBBER,  SH_SHARD, 112, ST_SALT,   C3(206,188,186),C3(255,236,232) },
+ { "PALE SHADE",    FB_STALKER, SH_WISP,   84, ST_SALT,   C3(214,210,204),C3(255,190,170) },
+ /* Mirror Gardens */
+ { "GLASS KNIGHT",  FB_GUARD,   SH_SHARD, 140, ST_MIRROR, C3(124,160,190),C3(240,250,255) },
+ { "REFLECTION",    FB_BLINKER, SH_MASK,   90, ST_MIRROR, C3(160,150,206),C3(230,255,255) },
+ { "PRISM EYE",     FB_TURRET,  SH_EYE,   112, ST_MIRROR, C3(140,180,196),C3(255,170,240) },
+ { "SILVER MOTH",   FB_DIVER,   SH_WING,   86, ST_MIRROR, C3(156,170,192),C3(236,244,255) },
+ /* The Undervow */
+ { "OATH EATER",    FB_CHARGER, SH_MASK,  140, ST_VOID,   C3(38,28,56),   C3(186,120,255) },
+ { "HOLLOW ROOT",   FB_ERUPTER, SH_PLANT, 128, ST_VOID,   C3(46,34,64),   C3(160,100,230) },
+ { "VOW SHADE",     FB_STALKER, SH_WISP,   96, ST_VOID,   C3(30,22,46),   C3(150,96,220) },
+ { "THE GAZE",      FB_BLINKER, SH_EYE,   104, ST_VOID,   C3(56,36,80),   C3(230,170,255) },
 };
 
-int beh_flies(int b) { return b == FB_FLYER || b == FB_DIVER || b == FB_BOMBER || b == FB_BLINKER; }
+int beh_flies(int b) { return b == FB_FLYER || b == FB_DIVER || b == FB_BOMBER || b == FB_BLINKER || b == FB_STALKER; }
+
+/* a splitter's halves are marked so that they do not split again */
+#define CHILD 7
+/* a shade that has faded out can neither hurt nor be hurt */
+static int faded(const Foe *f) { return SPECIES[f->type - 1].beh == FB_STALKER && f->state == 1; }
+
+static void split(const Foe *parent, int channel, int id) {
+    int made = 0;
+    for (int i = 0; i < MAX_FOE && made < 2; i++) {
+        Foe *c = &G.foe[i];
+        if (c->type) continue;
+        foe_spawn(c, parent->type - 1, parent->x + (made ? 12.0f : -12.0f), parent->y);
+        c->state = CHILD; c->hp = SPECIES[c->type - 1].hp / 4; c->face = made ? 1 : -1;
+        c->vx = c->face * 4.0f; c->hit_id[channel] = id;
+        made++;
+    }
+}
 
 void foe_spawn(Foe *f, int sp, float x, float y) {
     memset(f, 0, sizeof *f);
@@ -101,7 +148,7 @@ int foes_hit(float x0, float y0, float x1, float y1, int dmg, int channel, int i
     int hits = 0;
     for (int i = 0; i < MAX_FOE; i++) {
         Foe *f = &G.foe[i];
-        if (!f->type || f->dying || f->hit_id[channel] == id) continue;
+        if (!f->type || f->dying || faded(f) || f->hit_id[channel] == id) continue;
         if (!overlap(x0,y0,x1,y1, f->x - 11, f->y - 18, f->x + 11, f->y)) continue;
         const Species *s = &SPECIES[f->type - 1];
         f->hit_id[channel] = id;
@@ -122,7 +169,9 @@ int foes_hit(float x0, float y0, float x1, float y1, int dmg, int channel, int i
             }
             fx_burst(f->x, f->y - 8, 12, s->body, 3.0f);
             give_cinders(3 + s->hp / 5, f->x, f->y - 8);
+            if (has(RL_LEECH)) { P.soul += 22; if (P.soul > P.maxsoul) P.soul = P.maxsoul; }
             if (s->beh == FB_BURSTER) ring_shot(f, s->style, 6, 1.6f, HZ_DRIFT, 70);
+            if (s->beh == FB_SPLITTER && f->state != CHILD) split(f, channel, id);
         }
     }
     return hits;
@@ -271,6 +320,64 @@ void foes_update(void) {
                 f->cool = 70;
             }
             break;
+        case FB_SPLITTER:
+            walk(f, f->state == CHILD ? 1.35f : 0.7f);
+            break;
+        case FB_STALKER: {                      /* drifts through rock; 1 = faded out */
+            int near = adx < 280 && ady < 190 && P.hp > 0;
+            float tx = near ? P.x : f->home_x, ty = near ? P.y - 4 : f->home_y;
+            float ax = tx - f->x, ay = ty - f->y, d = sqrtf(ax*ax + ay*ay) + 1.0f;
+            float sp = f->state == 1 ? 1.5f : 0.75f;
+            f->vx = f->vx * 0.9f + ax / d * sp * 0.1f;
+            f->vy = f->vy * 0.9f + ay / d * sp * 0.1f;
+            f->x += f->vx; f->y += f->vy + wave(G.frame + i * 13) * 0.2f;
+            f->face = dx < 0 ? -1 : 1;
+            if (f->state == 0 && f->t > 150) { f->state = 1; f->t = 0; }
+            else if (f->state == 1 && f->t > 55) { f->state = 0; f->t = 0; }
+        } break;
+        case FB_TURRET:                         /* rooted: a thin line warns, then burns */
+            if (f->state == 0) {
+                if (aware) f->face = dx < 0 ? -1 : 1;
+                if (aware && ady < 70 && !f->cool) {
+                    float len = 16;
+                    while (len < 280 && !solid_at(f->x + f->face * (len + 10), f->y - 12)) len += 8;
+                    Hazard *h = hz_spawn(HZ_BEAM, f->x + f->face * (10 + len / 2), f->y - 12, 0, 0, len, 8, 44, 44 + 20);
+                    if (h) h->style = s->style;
+                    f->state = 1; f->t = 0;
+                }
+            } else if (f->t > 70) { f->state = 0; f->cool = 90; }
+            break;
+        case FB_ROLLER:                         /* 0 patrol, 1 curl up, 2 roll, 3 dizzy */
+            if (f->state == 0) {
+                walk(f, 0.55f);
+                if (aware && adx < 170 && ady < 30 && !f->cool) { f->state = 1; f->t = 0; f->face = dx < 0 ? -1 : 1; f->vy = 0; }
+            } else if (f->state == 1) { if (f->t > 24) { f->state = 2; f->t = 0; } }
+            else if (f->state == 2) {
+                float ahead = f->x + f->face * 15.0f;
+                if (solid_at(ahead, f->y - 6) || !footing(ahead, f->y)) {
+                    f->face = -f->face; f->vy += 1;                 /* vy counts the rebounds */
+                    fx_burst(ahead, f->y - 8, 6, s->trim, 2.0f);
+                } else f->x += f->face * 3.8f;
+                if (f->t > 100 || f->vy >= 3) { f->state = 3; f->t = 0; f->vy = 0; }
+            } else if (f->t > 50) { f->state = 0; f->cool = 60; }
+            break;
+        case FB_MENDER:                         /* tends the others; spits only when all are well */
+            if (aware) f->face = dx < 0 ? -1 : 1;
+            if (f->state == 0 && aware && !f->cool) { f->state = 1; f->t = 0; }
+            if (f->state == 1 && f->t > 40) {
+                int healed = 0;
+                for (int j = 0; j < MAX_FOE; j++) {
+                    Foe *o = &G.foe[j];
+                    if (j == i || !o->type || o->dying || fabsf(o->x - f->x) > 220 || fabsf(o->y - f->y) > 120) continue;
+                    int full = SPECIES[o->type - 1].hp;
+                    if (o->hp >= full || (SPECIES[o->type - 1].beh == FB_SPLITTER && o->state == CHILD)) continue;
+                    o->hp = o->hp + 30 > full ? full : o->hp + 30; healed = 1;
+                    fx_burst(o->x, o->y - 10, 10, 0xff90ffa0u, 1.6f);
+                }
+                if (!healed) { aim(f, s->style, 2.6f, 0.18f); aim(f, s->style, 2.6f, -0.18f); }
+                f->state = 0; f->cool = 120;
+            }
+            break;
         case FB_BLINKER:
             f->face = dx < 0 ? -1 : 1;
             f->y += wave(G.frame + i * 11) * 0.4f;
@@ -290,7 +397,7 @@ void foes_update(void) {
         f->x = clampf(f->x, 22, (float)G.room_w - 22);
         if (flies) f->y = clampf(f->y, 20, (float)G.room_h - 40);
 
-        if (P.hp > 0 && !(s->beh == FB_BLINKER && f->state == 1 && f->t > 14 && f->t < 30) &&
+        if (P.hp > 0 && !faded(f) && !(s->beh == FB_BLINKER && f->state == 1 && f->t > 14 && f->t < 30) &&
             overlap(P.x-PW/2, P.y-PH, P.x+PW/2, P.y, f->x-8, f->y-13, f->x+8, f->y-1))
             player_hurt(f->x);
     }
@@ -307,12 +414,15 @@ void draw_foes(void) {
         int flash = e->flash > 3;
         float x = e->x, y = e->y; int f = e->face;
         float k = e->dying ? e->dying / 24.0f : 1.0f;
+        if (s->beh == FB_SPLITTER && e->state == CHILD) k *= 0.66f;
+        int ghost = faded(e);
         int wind = e->state == 1 && !beh_flies(s->beh) ? (s->beh != FB_HOPPER) : (e->state == 1 && s->beh != FB_FLYER);
         if (wind && !e->dying) {                     /* every attack is announced */
             x += (G.frame & 2) ? 1 : -1;
             ring(e->x, e->y - 9, 16 - (e->t % 10) * 0.6f, 1.5f, RGBA(255,230,160,170));
         }
         uint32_t body = F(s->body), trim = F(s->trim), eye = RGB(255,236,140);
+        if (ghost) { body = (body & 0x00ffffffu) | 0x48000000u; trim = (trim & 0x00ffffffu) | 0x48000000u; eye = RGBA(255,236,140,90); }
         int moving = !(s->beh == FB_SHOOTER || s->beh == FB_ERUPTER || s->beh == FB_LOBBER);
         float anim = moving ? wave(G.frame * (e->state == 2 ? 9 : 5) + i * 9) : 0;
         switch (s->shape) {
@@ -397,6 +507,50 @@ void draw_foes(void) {
             tri(x - 13, y, x - 11 - tw, y - 15*k, x - 6, y, body); tri(x + 13, y, x + 11 + tw, y - 15*k, x + 6, y, body);
             rect(x + f*2 - 2, y - 17*k, 4, 3, eye);
             if (s->beh == FB_GUARD) quad(x + f*9, y - 22, x + f*14, y - 18, x + f*14, y - 4, x + f*9, y, trim);
+        } break;
+        case SH_TOME: {                              /* a standing book with legs */
+            float open = wind ? 7.0f : 2.0f + anim;
+            limb(x - 5, y - 7, x - 6 + anim*2, y, 2, 2, F(RGB(36,30,30)));
+            limb(x + 5, y - 7, x + 6 - anim*2, y, 2, 2, F(RGB(36,30,30)));
+            quad(x - 11 - open*0.4f, y - 27*k, x - 1, y - 24*k, x - 1, y - 6, x - 11, y - 8, body);
+            quad(x + 1, y - 24*k, x + 11 + open*0.4f, y - 27*k, x + 11, y - 8, x + 1, y - 6, body);
+            quad(x - 8 - open*0.3f, y - 24*k, x - 1, y - 21*k, x - 1, y - 9, x - 8, y - 11, trim);
+            quad(x + 1, y - 21*k, x + 8 + open*0.3f, y - 24*k, x + 8, y - 11, x + 1, y - 9, trim);
+            ellipse(x + f*3, y - 17*k, 3.5f, 3.5f, F(RGB(30,22,40))); rect(x + f*3 - 1, y - 18*k, 3, 2, eye);
+        } break;
+        case SH_COG: {
+            int roll = e->state == 2;
+            float cy = y - (roll ? 11.0f : 12.0f) * k - (beh_flies(s->beh) ? 2 + anim * 2 : 0);
+            int turn = (G.frame * (roll ? 5 : 1)) % 8;
+            for (int j = 0; j < 8; j++) {
+                int a = (j * 8 + turn) & 63, b = (a + 3) & 63, c = (a + 6) & 63;
+                tri(x + wave(a+16)*9*k, cy + wave(a)*9*k, x + wave(b+16)*15*k, cy + wave(b)*15*k, x + wave(c+16)*9*k, cy + wave(c)*9*k, trim);
+            }
+            ellipse(x, cy, 10*k, 10*k, body);
+            ellipse(x, cy, 4*k, 4*k, F(RGB(34,28,32)));
+            rect(x + (roll ? 0 : f*2) - 1, cy - 2, 3, 3, eye);
+            if (!roll && !beh_flies(s->beh)) { limb(x - 5, y - 6, x - 8 + anim*2, y, 2, 2, trim); limb(x + 5, y - 6, x + 8 - anim*2, y, 2, 2, trim); }
+        } break;
+        case SH_EYE: {                               /* a great lidded eye on a stalk */
+            int fly = beh_flies(s->beh);
+            float cy = y - 15*k + (fly ? wave(G.frame * 2 + i * 7) * 2 : 0);
+            if (!fly) { tri(x - 11, y, x, y - 12, x + 11, y, body); rect(x - 12, y - 3, 24, 3, trim); }
+            else for (int j = -1; j <= 1; j++) limb(x + j*4, cy + 6, x + j*8 + wave(G.frame*4 + j*20)*3, cy + 17, 3, 1, body);
+            ellipse(x, cy, 11*k, 9*k, body);
+            ellipse(x + f*2, cy, 7*k, 6*k, F(RGB(240,236,226)));
+            ellipse(x + f*4, cy, (wind ? 4.5f : 3.0f)*k, (wind ? 4.5f : 3.0f)*k, trim);
+            rect(x + f*4 - 1, cy - 1, 2, 3, RGB(20,10,24));
+            tri(x - 11, cy - 2, x, cy - 11*k - (wind ? 4 : 0), x + 11, cy - 2, ghost ? trim : (body & 0x00ffffffu) | 0xc0000000u);
+        } break;
+        case SH_MASK: {
+            float cy = y - 20*k + (beh_flies(s->beh) ? wave(G.frame * 3 + i * 9) * 2 : 0);
+            tri(x - 8, cy + 4, x - f*(10 + anim*3), y - (beh_flies(s->beh) ? 2 : 0), x + 8, cy + 4, body);
+            if (!beh_flies(s->beh)) { limb(x - 3, y - 7, x - 5 + anim*5, y, 3, 2, body); limb(x + 3, y - 7, x + 5 - anim*5, y, 3, 2, body); }
+            quad(x - 8*k, cy - 7, x + 8*k, cy - 7, x + 5*k, cy + 7, x - 5*k, cy + 7, trim);
+            tri(x - 8*k, cy - 7, x - 11*k, cy - 15, x - 2, cy - 7, trim); tri(x + 8*k, cy - 7, x + 11*k, cy - 15, x + 2, cy - 7, trim);
+            tri(x - 5 + f*2, cy - 3, x - 1 + f*2, cy, x - 5 + f*2, cy + 1, RGB(24,12,36));
+            tri(x + 5 + f*2, cy - 3, x + 1 + f*2, cy, x + 5 + f*2, cy + 1, RGB(24,12,36));
+            if (wind) rect(x + f*2 - 3, cy + 3, 6, 3, RGB(24,12,36));
         } break;
         default: {                                   /* wisp */
             float ph = (s->beh == FB_BLINKER && e->state == 1 && e->t > 8 && e->t < 36) ? 0.35f : 1.0f;

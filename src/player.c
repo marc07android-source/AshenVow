@@ -51,15 +51,25 @@ void player_anim(void) {
 
 int player_invulnerable(void) {
     return P.hurt_inv > 0 || (P.state == PS_DASH && P.shade) ||
-           P.state == PS_DIVE || (P.state == PS_SCREAM && P.t < 20);
+           (P.state == PS_DIVE && !P.free_dive) || (P.state == PS_SCREAM && P.t < 20);
 }
 
 static void set_state(int s) { P.state = s; P.t = 0; }
 
-void player_hurt(float from_x) {
+void player_hurt(float from_x) { player_hit(from_x, 1); }
+
+/* dmg 2 is a heavy blow, dealt by Act II bosses */
+void player_hit(float from_x, int dmg) {
     if (player_invulnerable() || G.god) return;
     if (G.b.kind < BOSS_DUMMY && G.b.state == BS_DEAD && G.b.hp <= 0 && G.fighting) return;  /* it is over */
-    P.hp--; G.hits_taken++;
+    if (has(RL_STONE) && !P.ward_t) {            /* the stone takes this one */
+        P.ward_t = STONE_RECHARGE; P.hurt_inv = 60; G.hitstop = 8; G.shake = 8;
+        fx_burst(P.x, P.y - 10, 30, 0xffc8c8d0u, 4.0f);
+        return;
+    }
+    if (dmg > 1 && has(RL_WARD)) dmg = 1;
+    P.hp -= dmg; if (P.hp < 0) P.hp = 0;
+    G.hits_taken++; P.combo = 0;
     P.hurt_inv = has(RL_MOTH) ? 130 : 80;
     if (has(RL_COIL)) {                          /* thorns lash out around you */
         int id = ++G.uid;
@@ -94,7 +104,7 @@ int player_slash_box(float *x0, float *y0, float *x1, float *y1) {
     return 1;
 }
 
-static void refresh_air(void) { P.airjump = (P.abil & AB_DJUMP) != 0; P.airdash = 1; }
+static void refresh_air(void) { P.airjump = stat_airjumps(P.abil); P.airdash = 1; }
 
 static void pogo(void) {
     P.vy = -POGO_V; P.jumping = 0; refresh_air(); P.dashcd = 0;
@@ -110,14 +120,37 @@ static void start_dash(int dir) {
     P.face = dir ? dir : P.face;
     if (!P.ground) P.airdash = 0;
     P.shade = (P.abil & AB_SHADE) && P.shadecd == 0;
-    if (P.shade) P.shadecd = SHADE_CD;
+    if (P.shade) P.shadecd = has(RL_CLOAK) ? SHADE_CD / 2 : SHADE_CD;
     set_state(PS_DASH);
     P.dashcd = DASH_F + (has(RL_SKIP) ? 8 : DASH_CD); P.jumping = 0;
 }
 
+/* The Lantern Hook: the dash button, while a lantern hangs above and in reach,
+   pulls you to it instead. */
+static int try_hook(void) {
+    if (!(P.abil & AB_HOOK) || !G.buf[AC_DASH]) return 0;
+    int best = -1; float bd = HOOK_RANGE * HOOK_RANGE;
+    for (int i = 0; i < lantern_count; i++) {
+        float dx = lanterns[i].x - P.x, dy = lanterns[i].y - (P.y - 10);
+        float d = dx * dx + dy * dy;
+        if (dy > -18 || d >= bd || (dx * P.face < -40)) continue;
+        best = i; bd = d;
+    }
+    if (best < 0) return 0;
+    act_take(AC_DASH);
+    P.hook_x = lanterns[best].x; P.hook_y = lanterns[best].y;
+    if (fabsf(P.hook_x - P.x) > 4) P.face = P.hook_x > P.x ? 1 : -1;
+    set_state(PS_ZIP); P.jumping = 0; P.charge = 0; P.slash = SL_NONE;
+    return 1;
+}
+
 static void start_cast(void) {
-    if (!(P.abil & AB_SPELL) || P.soul < stat_soulcost()) return;
-    P.soul -= stat_soulcost(); P.charge = 0; P.slash = SL_NONE; P.jumping = 0;
+    /* with the Stonebreaker, Down + Cast in the air is always free */
+    int drop = (P.abil & AB_QUAKE) && (G.held & BT_DOWN) && !(G.held & BT_UP) && !P.ground;
+    if (!drop && (!(P.abil & AB_SPELL) || P.soul < stat_soulcost())) return;
+    if (!drop) P.soul -= stat_soulcost();
+    P.free_dive = drop;
+    P.charge = 0; P.slash = SL_NONE; P.jumping = 0;
     if (G.held & BT_UP) {
         set_state(PS_SCREAM); P.slash_id = ++G.uid;
     } else if (G.held & BT_DOWN) {
@@ -152,7 +185,7 @@ static int try_jump(void) {
         return 1;
     }
     if (P.airjump) {
-        act_take(AC_JUMP); jump(DJUMP_V); P.airjump = 0;
+        act_take(AC_JUMP); jump(DJUMP_V); P.airjump--;
         fx_burst(P.x, P.y, 10, 0xfff0e0d0u, 2.0f);
         return 1;
     }
@@ -196,12 +229,14 @@ void player_update(void) {
     if (P.dashcd) P.dashcd--;
     if (P.shadecd) P.shadecd--;
     if (P.walllock) P.walllock--;
+    if (P.ward_t) P.ward_t--;
     if (P.coyote) P.coyote--;
     if (P.wallcoyote) P.wallcoyote--;
     if (P.slash != SL_NONE && ++P.slash_t >= (P.slash == SL_GREAT ? ATTACK_F + 8 : has(RL_TINDER) ? ATTACK_F - 6 : ATTACK_F)) P.slash = SL_NONE;
     P.t++;
 
-    int gravity = 1;
+    int gravity = 1, was_gliding = P.gliding;
+    P.gliding = 0;
     switch (P.state) {
     case PS_SIT:
         gravity = 0; P.vx = P.vy = 0;
@@ -212,13 +247,14 @@ void player_update(void) {
 
     case PS_NORMAL: {
         if (!P.walllock) {
-            P.vx = dir * RUN_SPEED;           /* instant start and stop */
+            P.vx = dir * (has(RL_SWIFT) ? RUN_SPEED * 1.15f : RUN_SPEED);   /* instant start and stop */
             if (dir && P.slash == SL_NONE) P.face = dir;
         }
         int sliding = !P.ground && P.wall && P.vy > 0 && (dir == P.wall);
         if (sliding) { P.face = -P.wall; refresh_air(); }
         if (try_jump()) sliding = 0;
 
+        if (try_hook()) { gravity = 0; break; }
         if ((P.abil & AB_DASH) && G.buf[AC_DASH] && !P.dashcd && (P.ground || P.airdash || P.wall)) {
             act_take(AC_DASH); start_dash(dir ? dir : P.face); gravity = 0; break;
         }
@@ -253,9 +289,21 @@ void player_update(void) {
             if (!P.ground && P.wall) P.face = -P.wall;
         }
         if (sliding && P.vy > WALL_SLIDE) P.vy = WALL_SLIDE;
+        /* the Ash Sail: keep holding jump with no jumps left to float down */
+        P.gliding = (P.abil & AB_GLIDE) && !sliding && !P.ground && !P.airjump && act_held(AC_JUMP) && !G.buf[AC_JUMP] && (was_gliding || P.vy > -0.5f);   /* not while a press waits for the floor */
+    } break;
+
+    case PS_ZIP: {                            /* flying along the hook's line */
+        gravity = 0;
+        float dx = P.hook_x - P.x, dy = P.hook_y - (P.y - 10), d = sqrtf(dx*dx + dy*dy);
+        if (d <= HOOK_SPEED || P.t > 22) {
+            set_state(PS_NORMAL); P.vy = -4.6f; P.vx = 0; refresh_air(); P.dashcd = 0;
+            fx_burst(P.hook_x, P.hook_y, 14, 0xff90e0ffu, 2.5f);
+        } else { P.vx = dx / d * HOOK_SPEED; P.vy = dy / d * HOOK_SPEED; }
     } break;
 
     case PS_DASH:
+        if (try_hook()) { gravity = 0; break; }
         gravity = 0; P.vx = P.face * DASH_SPEED; P.vy = 0;
         if (G.buf[AC_ATTACK] && P.slash == SL_NONE) {
             act_take(AC_ATTACK);
@@ -333,6 +381,16 @@ void player_update(void) {
         P.vy += g;
         if (P.vy > FALL_MAX) P.vy = FALL_MAX;
     }
+    if (P.gliding) {
+        if (P.vy > GLIDE_FALL) P.vy = GLIDE_FALL;
+        for (int i = 0; i < updraft_count; i++) {
+            const Solid *u = &updrafts[i];
+            if (P.x > u->x0 && P.x < u->x1 && P.y > u->y0 && P.y - PH < u->y1) {
+                P.vy -= 0.75f; if (P.vy < -3.4f) P.vy = -3.4f;
+                break;
+            }
+        }
+    }
 
     int was_ground = P.ground;
     float want_vx = P.vx, fall_v = P.vy;
@@ -350,11 +408,16 @@ void player_update(void) {
     if (P.state == PS_SUPER && want_vx != 0 && (P.wall == P.face || P.vx == 0)) {
         set_state(PS_NORMAL); G.shake = 6; refresh_air();
     }
+    /* a dive that lands on a cracked floor goes straight through it */
+    if (P.state == PS_DIVE && P.ground && (P.abil & AB_QUAKE) && G.adventure && world_dive_break(P.x, P.y)) {
+        P.ground = 0; P.vy = 6.0f;
+    }
     if (P.state == PS_DIVE && P.ground) {
-        set_state(PS_NORMAL); P.hurt_inv = P.hurt_inv > 24 ? P.hurt_inv : 24;
+        set_state(PS_NORMAL);
+        if (!P.free_dive) P.hurt_inv = P.hurt_inv > 24 ? P.hurt_inv : 24;
         for (int s = -1; s <= 1; s += 2) {
             Hazard *h = hz_spawn(HZ_DIVEWAVE, P.x + s * 26, P.y - 12, s * 1.5f, 0, 36, 24, 0, 14);
-            if (h) h->id = P.slash_id;
+            if (h) { h->id = P.slash_id; if (P.free_dive) h->h = 8; }
         }
         G.shake = 14; G.hitstop = 5;
         fx_burst(P.x, P.y, 24, 0xffffffffu, 4.0f);
@@ -375,12 +438,16 @@ void player_update(void) {
 
     /* nail against the boss */
     float x0, y0, x1, y1;
+    if (player_slash_box(&x0, &y0, &x1, &y1) && G.adventure)
+        world_strike(x0, y0, x1, y1, P.slash_id);
     if (player_slash_box(&x0, &y0, &x1, &y1)) {
         Boss *b = &G.b;
         if (b->state != BS_DEAD && overlap(x0,y0,x1,y1, b->x - b->w/2, b->y - b->h, b->x + b->w/2, b->y)) {
             int cyc = P.state == PS_CYCLONE;
             int dmg = cyc ? stat_nail() * 3 / 5 : P.slash == SL_GREAT ? stat_nail() * 14 / 5 : stat_nail();
+            if (has(RL_EDGE) && P.combo >= 2) dmg *= 2;
             if (boss_damage(dmg, 0, P.slash_id, cyc ? 0 : 1)) {
+                P.combo = P.combo >= 2 ? 0 : P.combo + 1;
                 P.soul += stat_soulgain(); if (P.soul > P.maxsoul) P.soul = P.maxsoul;
                 if (b->kind == BOSS_DUMMY) P.hp = HP_MAX - 2;  /* keeps healing practicable */
                 G.hitstop = P.slash == SL_GREAT ? 8 : 4;
@@ -405,7 +472,10 @@ void player_update(void) {
     /* nail, scream and dive against ordinary enemies */
     if (player_slash_box(&x0, &y0, &x1, &y1)) {
         int cyc = P.state == PS_CYCLONE;
-        if (foes_hit(x0, y0, x1, y1, cyc ? stat_nail() * 3 / 5 : P.slash == SL_GREAT ? stat_nail() * 14 / 5 : stat_nail(), 0, P.slash_id)) {
+        int dmg = cyc ? stat_nail() * 3 / 5 : P.slash == SL_GREAT ? stat_nail() * 14 / 5 : stat_nail();
+        if (has(RL_EDGE) && P.combo >= 2) dmg *= 2;
+        if (foes_hit(x0, y0, x1, y1, dmg, 0, P.slash_id)) {
+            P.combo = P.combo >= 2 ? 0 : P.combo + 1;
             P.soul += stat_soulgain(); if (P.soul > P.maxsoul) P.soul = P.maxsoul;
             G.hitstop = 3;
             if (!cyc && P.slash == SL_DOWN) pogo();
@@ -413,7 +483,7 @@ void player_update(void) {
         }
     }
     if (P.state == PS_SCREAM && P.t >= 2) foes_hit(P.x-26, P.y-PH-62, P.x+26, P.y-PH+4, stat_spell(13), 1, P.slash_id);
-    if (P.state == PS_DIVE && P.t >= 10)  foes_hit(P.x-14, P.y-PH, P.x+14, P.y+10, stat_spell(18), 2, P.slash_id);
+    if (P.state == PS_DIVE && P.t >= 10)  foes_hit(P.x-14, P.y-PH, P.x+14, P.y+10, P.free_dive ? 8 : stat_spell(18), 2, P.slash_id);
 
     /* scream and dive hitboxes */
     if (G.b.state != BS_DEAD) {
@@ -422,6 +492,6 @@ void player_update(void) {
         if (P.state == PS_SCREAM && P.t >= 2 && overlap(P.x-26, P.y-PH-62, P.x+26, P.y-PH+4, bx0,by0,bx1,by1))
             boss_damage(stat_spell(13), 1, P.slash_id, 0);
         if (P.state == PS_DIVE && P.t >= 10 && overlap(P.x-14, P.y-PH, P.x+14, P.y+10, bx0,by0,bx1,by1))
-            boss_damage(stat_spell(18), 2, P.slash_id, 0);
+            boss_damage(P.free_dive ? 8 : stat_spell(18), 2, P.slash_id, 0);
     }
 }
